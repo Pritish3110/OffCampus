@@ -1,0 +1,41 @@
+import axios from "axios";
+
+const api = axios.create({
+  baseURL: import.meta.env.VITE_API_URL || "http://localhost:8000"
+});
+
+api.interceptors.request.use((config) => {
+  const token = localStorage.getItem("job_automation_token");
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+export const loginRequest = async (payload) => (await api.post("/login", payload)).data;
+export const signupRequest = async (payload) => (await api.post("/signup", payload)).data;
+export const fetchCurrentUser = async () => (await api.get("/me")).data;
+export const fetchProfile = async () => (await api.get("/profile")).data;
+export const updateProfile = async (payload) => (await api.put("/profile", payload)).data;
+export const uploadResume = async (file) => {
+  const formData = new FormData();
+  formData.append("resume", file);
+  return (await api.post("/profile/resume", formData, {
+    headers: { "Content-Type": "multipart/form-data" }
+  })).data;
+};
+export const queueScrape = async (payload = {}) => (await api.post("/scrape", payload)).data;
+export const fetchJobs = async () => (await api.get("/jobs/dashboard")).data;
+export const fetchJob = async (jobId) => (await api.get(`/jobs/${jobId}`)).data;
+export const toggleBookmark = async (jobId, bookmarked) => (await api.post(`/jobs/${jobId}/bookmark`, { bookmarked })).data;
+export const queueApply = async (jobId) => (await api.post("/apply", { job_id: jobId })).data;
+export const fetchStatus = async () => (await api.get("/status")).data;
+export const fetchTimeline = async () => (await api.get("/analytics/timeline")).data;
+export const fetchLogs = async () => (await api.get("/logs")).data;
+export const fetchExportPreview = async () => (await api.get("/jobs/export/preview")).data;
+export const submitPendingAnswers = async (applicationId, answers) =>
+  (await api.post(`/applications/${applicationId}/respond`, { answers })).data;
+export const retryApplication = async (applicationId) =>
+  (await api.post(`/applications/${applicationId}/retry`)).data;
+
+export default api;
