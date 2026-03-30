@@ -8,6 +8,7 @@ from ..models import Application, ApplicationQuestion, AutomationLog, Automation
 from ..schemas import (
     ApplyJobRequest,
     BookmarkRequest,
+    EmailScanResponse,
     ExportPreviewResponse,
     ExportedJob,
     JobListResponse,
@@ -22,6 +23,7 @@ from ..schemas import (
     TimelinePoint,
 )
 from ..services.automation import run_apply_task, run_resume_apply_task, run_scrape_task
+from ..services.email_scanner import scan_email_updates
 from ..services.export_service import read_export_preview, read_exported_jobs
 from ..services.log_service import record_log
 from ..services.task_service import create_task
@@ -47,6 +49,25 @@ def scrape_jobs(
     record_log(db, current_user.id, "Scrape queued", level="INFO", task_id=task.id)
     background_tasks.add_task(run_scrape_task, current_user.id, task.id, title, location)
     return QueuedActionResponse(task=TaskRead.model_validate(task), message="Scraping started")
+
+
+@router.post("/email/scan", response_model=EmailScanResponse)
+def scan_email(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    record_log(db, current_user.id, "Email scan started", level="INFO")
+    try:
+        updates = scan_email_updates(db, current_user)
+        record_log(db, current_user.id, f"Email scan complete: {len(updates)} updates", level="INFO")
+        return EmailScanResponse(
+            message="Email scan complete",
+            updates=len(updates),
+            items=updates,
+        )
+    except Exception as error:  # noqa: BLE001
+        record_log(db, current_user.id, f"Email scan failure: {error}", level="ERROR")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
 
 
 @router.get("/jobs", response_model=list[ExportedJob])
@@ -80,7 +101,7 @@ def list_dashboard_jobs(
 
 
 @router.get("/jobs/export", response_model=list[ExportedJob])
-def get_export_preview(
+def get_export_jobs(
     current_user: User = Depends(get_current_user),
 ):
     _ = current_user
@@ -231,6 +252,11 @@ def get_status(
         skipped=sum(1 for job in jobs if job.status == "Skipped"),
         failed=sum(1 for job in jobs if job.status == "Failed"),
         bookmarked=sum(1 for job in jobs if job.bookmarked),
+        manual_required=sum(1 for job in jobs if job.status == "Manual Apply Required"),
+        in_review=sum(1 for job in jobs if job.status == "In Review"),
+        rejected=sum(1 for job in jobs if job.status == "Rejected"),
+        interview=sum(1 for job in jobs if job.status == "Interview"),
+        offer=sum(1 for job in jobs if job.status == "Offer"),
     )
 
     return StatusResponse(
@@ -253,17 +279,11 @@ def application_timeline(
         .all()
     )
 
-    grouped = defaultdict(lambda: {"Applied": 0, "In Review": 0, "Rejected": 0})
+    grouped = defaultdict(lambda: {"Applied": 0, "In Review": 0, "Rejected": 0, "Interview": 0, "Offer": 0})
     for application in applications:
         label = application.timestamp.strftime("%Y-%m-%d")
-        if application.status in grouped[label]:
-            grouped[label][application.status] += 1
-        elif application.status == "Applied":
-            grouped[label]["Applied"] += 1
-        elif application.status == "Rejected":
-            grouped[label]["Rejected"] += 1
-        else:
-            grouped[label]["In Review"] += 1
+        normalized_status = application.status if application.status in grouped[label] else "In Review"
+        grouped[label][normalized_status] += 1
 
     return [
         TimelinePoint(
@@ -271,6 +291,8 @@ def application_timeline(
             applied=counts["Applied"],
             in_review=counts["In Review"],
             rejected=counts["Rejected"],
+            interview=counts["Interview"],
+            offer=counts["Offer"],
         )
         for label, counts in sorted(grouped.items())
     ]

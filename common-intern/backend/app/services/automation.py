@@ -299,6 +299,7 @@ def _fill_visible_inputs(driver: webdriver.Chrome, user: User, profile: UserProf
     full_name = _get_profile_value(profile, "full_name", user.name)
     email_value = user.email
     phone_value = _get_profile_value(profile, "phone_number")
+    location_value = _get_profile_value(profile, "location", _get_profile_value(profile, "preferred_location"))
 
     for field in driver.find_elements(By.CSS_SELECTOR, "input, textarea"):
         if not field.is_displayed() or not field.is_enabled():
@@ -321,6 +322,8 @@ def _fill_visible_inputs(driver: webdriver.Chrome, user: User, profile: UserProf
             _enter_field(field, email_value)
         elif any(keyword in descriptor for keyword in ["phone", "mobile"]):
             _enter_field(field, phone_value)
+        elif any(keyword in descriptor for keyword in ["city", "location", "country"]):
+            _enter_field(field, location_value)
 
     if profile and profile.resume_path:
         resume_path = Path(profile.resume_path)
@@ -536,14 +539,14 @@ def run_apply_task(user_id: int, job_id: int, task_id: int) -> None:
         try:
             easy_apply_button = find_easy_apply_button(driver)
         except TimeoutException:
-            job.status = "Skipped"
+            job.status = "Manual Apply Required"
             job.last_error = "Easy Apply button not found."
-            application.status = "Skipped"
-            application.notes = "Easy Apply was not available."
+            application.status = "Manual Apply Required"
+            application.notes = "This role requires continuing the application manually on LinkedIn."
             db.add_all([job, application])
             db.commit()
-            update_task(db, task_id, "completed", "Skipped because Easy Apply was not available.")
-            record_log(db, user_id, f"Apply skipped: {job.title}", level="INFO", task_id=task_id)
+            update_task(db, task_id, "completed", "Manual application required because Easy Apply was not available.")
+            record_log(db, user_id, f"Manual apply required: {job.title}", level="INFO", task_id=task_id)
             return
 
         try:
@@ -619,7 +622,18 @@ def run_resume_apply_task(user_id: int, application_id: int, task_id: int) -> No
         driver = build_driver()
         linkedin_login(driver, user.linkedin_email, decrypt_secret(user.linkedin_password_encrypted))
         safe_get(driver, job.link)
-        find_easy_apply_button(driver).click()
+        try:
+            find_easy_apply_button(driver).click()
+        except TimeoutException:
+            application.status = "Manual Apply Required"
+            application.notes = "Easy Apply was no longer available while resuming."
+            job.status = "Manual Apply Required"
+            job.last_error = "Easy Apply button not found while resuming."
+            db.add_all([application, job])
+            db.commit()
+            update_task(db, task_id, "completed", "Manual application required while resuming.")
+            record_log(db, user_id, f"Resume apply manual fallback: {job.title}", level="INFO", task_id=task_id)
+            return
         human_pause()
         _fill_visible_inputs(driver, user, user.profile)
 
@@ -645,6 +659,11 @@ def run_resume_apply_task(user_id: int, application_id: int, task_id: int) -> No
 
         prompts = submit_easy_apply(driver, user, user.profile)
         if prompts:
+            application.status = "Pending"
+            application.notes = "More follow-up answers are required."
+            job.status = "Pending"
+            db.add_all([application, job])
+            db.commit()
             _replace_application_questions(db, application, prompts)
             update_task(db, task_id, "awaiting_input", "More application answers are required.")
             record_log(db, user_id, f"Resume apply pending: {job.title}", level="INFO", task_id=task_id)
@@ -662,6 +681,25 @@ def run_resume_apply_task(user_id: int, application_id: int, task_id: int) -> No
         update_task(db, task_id, "completed", f"Applied to {job.title} after answering questions.")
         record_log(db, user_id, f"Resume apply success: {job.title}", level="INFO", task_id=task_id)
     except Exception as error:  # noqa: BLE001
+        job = None
+        application = None
+        try:
+            application = db.query(Application).filter(Application.id == application_id, Application.user_id == user_id).first()
+            if application:
+                job = db.query(Job).filter(Job.id == application.job_id, Job.user_id == user_id).first()
+        except Exception:  # noqa: BLE001
+            job = None
+            application = None
+
+        if job:
+            job.status = "Failed"
+            job.last_error = str(error)
+            db.add(job)
+        if application:
+            application.status = "Failed"
+            application.notes = str(error)
+            db.add(application)
+        db.commit()
         update_task(db, task_id, "failed", str(error))
         record_log(db, user_id, f"Resume apply failure: {error}", level="ERROR", task_id=task_id)
     finally:

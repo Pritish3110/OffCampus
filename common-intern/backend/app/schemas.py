@@ -33,29 +33,52 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class EducationEntry(BaseModel):
+    degree: str = ""
+    university: str = ""
+    gpa: str = ""
+    graduation_year: str = ""
+
+
+class ExperienceEntry(BaseModel):
+    role: str = ""
+    company: str = ""
+    duration: str = ""
+    description: str = ""
+
+
 class ProfileUpdate(BaseModel):
     full_name: Optional[str] = None
     phone_number: Optional[str] = None
-    skills: Optional[str] = None
-    experience: Optional[str] = None
-    education: Optional[str] = None
+    location: Optional[str] = None
+    skills: Optional[list[str]] = None
+    experience: Optional[list[ExperienceEntry]] = None
+    education: Optional[list[EducationEntry]] = None
     preferred_title: Optional[str] = None
     preferred_location: Optional[str] = None
     linkedin_email: Optional[str] = None
     linkedin_password: Optional[str] = None
+    gmail_email: Optional[str] = None
+    gmail_password: Optional[str] = None
+    email_auto_scan_enabled: Optional[bool] = None
 
 
-class ProfileRead(ORMModel):
+class ProfileRead(BaseModel):
     id: int
     user_id: int
     full_name: Optional[str]
+    email: str
     phone_number: Optional[str]
+    location: Optional[str]
     resume_path: Optional[str]
-    skills: Optional[str]
-    experience: Optional[str]
-    education: Optional[str]
+    skills: list[str]
+    experience: list[ExperienceEntry]
+    education: list[EducationEntry]
     preferred_title: str
     preferred_location: str
+    linkedin_email: str
+    gmail_email: Optional[str]
+    email_auto_scan_enabled: bool
     updated_at: datetime
 
 
@@ -140,6 +163,11 @@ class StatusCounts(BaseModel):
     skipped: int
     failed: int
     bookmarked: int
+    manual_required: int
+    in_review: int
+    rejected: int
+    interview: int
+    offer: int
 
 
 class StatusResponse(BaseModel):
@@ -163,6 +191,8 @@ class TimelinePoint(BaseModel):
     applied: int
     in_review: int
     rejected: int
+    interview: int
+    offer: int
 
 
 class LogRead(BaseModel):
@@ -179,3 +209,17 @@ class ExportPreviewResponse(BaseModel):
     json_path: str
     raw_text: str
     items: List[dict]
+
+
+class EmailScanUpdate(BaseModel):
+    title: str
+    company: str
+    status: str
+    subject: str
+    timestamp: Optional[str] = None
+
+
+class EmailScanResponse(BaseModel):
+    message: str
+    updates: int
+    items: List[EmailScanUpdate]

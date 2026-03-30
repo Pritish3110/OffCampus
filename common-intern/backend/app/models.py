@@ -24,6 +24,8 @@ class User(TimestampMixin, Base):
     password_hash = Column(String(512), nullable=False)
     linkedin_email = Column(String(255), nullable=False)
     linkedin_password_encrypted = Column(Text, nullable=False)
+    gmail_email = Column(String(255), nullable=True)
+    gmail_password_encrypted = Column(Text, nullable=True)
 
     profile = relationship("UserProfile", back_populates="user", uselist=False, cascade="all, delete-orphan")
     jobs = relationship("Job", back_populates="user", cascade="all, delete-orphan")
@@ -40,12 +42,14 @@ class UserProfile(TimestampMixin, Base):
     user_id = Column(Integer, ForeignKey("users.id"), unique=True, nullable=False)
     full_name = Column(String(255), nullable=True)
     phone_number = Column(String(50), nullable=True)
+    location = Column(String(255), nullable=True)
     resume_path = Column(Text, nullable=True)
     skills = Column(Text, nullable=True)
     experience = Column(Text, nullable=True)
     education = Column(Text, nullable=True)
     preferred_title = Column(String(255), default="Software Engineer", nullable=False)
     preferred_location = Column(String(255), default="India", nullable=False)
+    email_auto_scan_enabled = Column(Boolean, default=False, nullable=False)
 
     user = relationship("User", back_populates="profile")
 
@@ -137,4 +141,3 @@ class UserSession(Base):
     created_at = Column(DateTime, default=utcnow, nullable=False)
 
     user = relationship("User", back_populates="sessions")
-

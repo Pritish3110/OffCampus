@@ -5,7 +5,7 @@ const AuthContext = createContext(null);
 
 function LoadingScreen() {
   return (
-    <div className="flex min-h-screen items-center justify-center text-white">
+    <div className="app-shell flex min-h-screen items-center justify-center text-primary">
       <div className="surface-card px-6 py-5 text-sm font-medium">Loading platform...</div>
     </div>
   );
@@ -96,4 +96,3 @@ export function useAuth() {
   }
   return context;
 }
-

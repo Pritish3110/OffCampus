@@ -2,14 +2,21 @@ import { createContext, useContext, useMemo, useState } from "react";
 
 const ToastContext = createContext(null);
 
+const TYPE_STYLES = {
+  INFO: "border-[color:var(--border)]",
+  ERROR: "border-red-500/40",
+  SUCCESS: "border-emerald-500/40",
+  WARN: "border-orange-500/40"
+};
+
 function ToastItem({ toast }) {
   return (
-    <div className="surface-card min-w-[260px] px-4 py-3">
+    <div className={`surface-card min-w-[260px] px-4 py-3 ${TYPE_STYLES[toast.type] || TYPE_STYLES.INFO}`}>
       <div className="flex items-center justify-between gap-3">
-        <span className="text-xs uppercase tracking-[0.18em] text-white/55">{toast.type}</span>
-        <span className="text-[11px] text-white/40">{toast.id}</span>
+        <span className="section-label">{toast.type}</span>
+        <span className="text-[11px] text-tertiary">{toast.id}</span>
       </div>
-      <p className="mt-2 text-sm text-white">{toast.message}</p>
+      <p className="mt-2 text-sm text-primary">{toast.message}</p>
     </div>
   );
 }

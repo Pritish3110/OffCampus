@@ -29,6 +29,7 @@ export const fetchJobs = async () => (await api.get("/jobs/dashboard")).data;
 export const fetchJob = async (jobId) => (await api.get(`/jobs/${jobId}`)).data;
 export const toggleBookmark = async (jobId, bookmarked) => (await api.post(`/jobs/${jobId}/bookmark`, { bookmarked })).data;
 export const queueApply = async (jobId) => (await api.post("/apply", { job_id: jobId })).data;
+export const scanEmailInbox = async () => (await api.post("/email/scan")).data;
 export const fetchStatus = async () => (await api.get("/status")).data;
 export const fetchTimeline = async () => (await api.get("/analytics/timeline")).data;
 export const fetchLogs = async () => (await api.get("/logs")).data;

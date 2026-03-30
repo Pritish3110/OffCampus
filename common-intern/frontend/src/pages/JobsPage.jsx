@@ -1,28 +1,42 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Filter, RefreshCw } from "lucide-react";
-import { fetchJobs, queueApply, toggleBookmark } from "../api/client";
+import { fetchJob, fetchJobs, fetchStatus, queueApply, submitPendingAnswers, toggleBookmark } from "../api/client";
 import JobCard from "../components/JobCard";
 import JobDetailsModal from "../components/JobDetailsModal";
 import LoadingSpinner from "../components/LoadingSpinner";
+import ManualApplyModal from "../components/ManualApplyModal";
+import PendingQuestionsModal from "../components/PendingQuestionsModal";
 import { useToast } from "../components/ToastProvider";
+import { JOB_STATUS_FILTERS } from "../utils/statusTheme";
 
-const filters = ["All", "Applied", "Pending", "Skipped", "Failed", "Not Applied"];
+function sleep(milliseconds) {
+  return new Promise((resolve) => window.setTimeout(resolve, milliseconds));
+}
 
 export default function JobsPage() {
   const [jobs, setJobs] = useState([]);
+  const [statusData, setStatusData] = useState(null);
   const [statusFilter, setStatusFilter] = useState("All");
   const [search, setSearch] = useState("");
   const [bookmarkedOnly, setBookmarkedOnly] = useState(false);
   const [loading, setLoading] = useState(true);
   const [activeIds, setActiveIds] = useState([]);
   const [selectedJob, setSelectedJob] = useState(null);
+  const [manualJob, setManualJob] = useState(null);
+  const [pendingPromptGroup, setPendingPromptGroup] = useState(null);
+  const [submittingAnswers, setSubmittingAnswers] = useState(false);
+  const [lastPromptApplicationId, setLastPromptApplicationId] = useState(null);
   const { pushToast } = useToast();
 
   const loadJobs = async () => {
     setLoading(true);
     try {
-      const jobsResponse = await fetchJobs();
+      const [jobsResponse, statusResponse] = await Promise.all([
+        fetchJobs(),
+        fetchStatus()
+      ]);
       setJobs(jobsResponse.items);
+      setStatusData(statusResponse);
     } finally {
       setLoading(false);
     }
@@ -33,6 +47,73 @@ export default function JobsPage() {
     const timer = window.setInterval(loadJobs, 12000);
     return () => window.clearInterval(timer);
   }, []);
+
+  const groupedPrompt = useMemo(() => {
+    if (!statusData?.pending_questions?.length) {
+      return null;
+    }
+
+    const firstQuestion = statusData.pending_questions[0];
+    const application = statusData.applications.find((item) => item.id === firstQuestion.application_id);
+    const job = jobs.find((item) => item.id === application?.job_id);
+
+    return {
+      applicationId: firstQuestion.application_id,
+      jobTitle: job?.title || "LinkedIn Application",
+      questions: statusData.pending_questions.filter((item) => item.application_id === firstQuestion.application_id)
+    };
+  }, [jobs, statusData]);
+
+  useEffect(() => {
+    if (!groupedPrompt) {
+      return;
+    }
+
+    if (groupedPrompt.applicationId !== lastPromptApplicationId) {
+      setPendingPromptGroup(groupedPrompt);
+      setLastPromptApplicationId(groupedPrompt.applicationId);
+      pushToast("Manual input required", "WARN");
+    }
+  }, [groupedPrompt, lastPromptApplicationId]);
+
+  const updateJobInState = (updatedJob) => {
+    setJobs((current) => current.map((job) => (job.id === updatedJob.id ? updatedJob : job)));
+    setSelectedJob((current) => (current?.id === updatedJob.id ? updatedJob : current));
+  };
+
+  const monitorApplication = async (job) => {
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      await sleep(2500);
+
+      const [jobResponse, statusResponse] = await Promise.all([
+        fetchJob(job.id),
+        fetchStatus()
+      ]);
+
+      updateJobInState(jobResponse);
+      setStatusData(statusResponse);
+
+      if (jobResponse.status === "Applied") {
+        pushToast("Application submitted", "SUCCESS");
+        return;
+      }
+
+      if (jobResponse.status === "Manual Apply Required") {
+        setManualJob(jobResponse);
+        pushToast("Manual input required", "WARN");
+        return;
+      }
+
+      if (jobResponse.status === "Failed") {
+        pushToast("Application failed", "ERROR");
+        return;
+      }
+
+      if (statusResponse.pending_questions?.length) {
+        return;
+      }
+    }
+  };
 
   const filteredJobs = jobs.filter((job) => {
     const statusMatch = statusFilter === "All" || job.status === statusFilter;
@@ -48,7 +129,8 @@ export default function JobsPage() {
     setActiveIds((current) => [...current, job.id]);
     try {
       const response = await queueApply(job.id);
-      pushToast(response.message || "Application submitted", "INFO");
+      pushToast(response.message || "Application started", "INFO");
+      await monitorApplication(job);
       await loadJobs();
     } catch (error) {
       pushToast(error.response?.data?.detail || "Unable to queue application", "ERROR");
@@ -67,6 +149,21 @@ export default function JobsPage() {
     }
   };
 
+  const handleSubmitAnswers = async (applicationId, answers) => {
+    setSubmittingAnswers(true);
+    try {
+      await submitPendingAnswers(applicationId, answers);
+      pushToast("Answers submitted. Resuming application.", "INFO");
+      setPendingPromptGroup(null);
+      setLastPromptApplicationId(null);
+      await loadJobs();
+    } catch (error) {
+      pushToast(error.response?.data?.detail || "Unable to submit answers", "ERROR");
+    } finally {
+      setSubmittingAnswers(false);
+    }
+  };
+
   if (loading && jobs.length === 0) {
     return (
       <div className="surface-card flex items-center justify-center p-8">
@@ -80,8 +177,8 @@ export default function JobsPage() {
       <section className="surface-card p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <p className="text-xs uppercase tracking-[0.18em] text-white/45">Jobs</p>
-            <h1 className="mt-2 text-3xl font-semibold text-white">Scraped job board</h1>
+            <p className="section-label">Jobs</p>
+            <h1 className="mt-2 page-title">Scraped job board</h1>
           </div>
 
           <button type="button" onClick={loadJobs} className="button-secondary">
@@ -99,15 +196,15 @@ export default function JobsPage() {
           />
 
           <div className="flex flex-wrap gap-2">
-            {filters.map((filter) => (
+            {JOB_STATUS_FILTERS.map((filter) => (
               <button
                 key={filter}
                 type="button"
                 onClick={() => setStatusFilter(filter)}
                 className={`rounded-xl border px-4 py-3 text-sm transition ${
                   statusFilter === filter
-                    ? "border-white bg-white text-black"
-                    : "border-[#222222] bg-[#111111] text-white/70"
+                    ? "border-[color:var(--text-primary)] bg-[color:var(--text-primary)] text-[color:var(--bg)]"
+                    : "border-[color:var(--border)] bg-[color:var(--card)] text-secondary"
                 }`}
               >
                 <Filter size={14} className="mr-2 inline" />
@@ -116,12 +213,12 @@ export default function JobsPage() {
             ))}
           </div>
 
-          <label className="flex items-center gap-3 rounded-xl border border-[#222222] bg-[#111111] px-4 py-3 text-sm text-white/70">
+          <label className="surface-muted flex items-center gap-3 px-4 py-3 text-sm text-secondary">
             <input
               type="checkbox"
               checked={bookmarkedOnly}
               onChange={(event) => setBookmarkedOnly(event.target.checked)}
-              className="h-4 w-4 rounded border-[#333333] bg-[#0A0A0A]"
+              className="h-4 w-4 rounded border-[color:var(--border)]"
             />
             Bookmarked only
           </label>
@@ -142,12 +239,24 @@ export default function JobsPage() {
       </section>
 
       {filteredJobs.length === 0 ? (
-        <div className="surface-card p-8 text-center text-sm text-white/50">
+        <div className="surface-card p-8 text-center text-sm text-secondary">
           No jobs match your current filters.
         </div>
       ) : null}
 
-      <JobDetailsModal job={selectedJob} onClose={() => setSelectedJob(null)} onApply={handleApply} />
+      <JobDetailsModal
+        job={selectedJob}
+        busy={selectedJob ? activeIds.includes(selectedJob.id) : false}
+        onClose={() => setSelectedJob(null)}
+        onApply={handleApply}
+      />
+      <ManualApplyModal job={manualJob} onClose={() => setManualJob(null)} />
+      <PendingQuestionsModal
+        promptGroup={pendingPromptGroup}
+        busy={submittingAnswers}
+        onClose={() => setPendingPromptGroup(null)}
+        onSubmit={handleSubmitAnswers}
+      />
     </div>
   );
 }

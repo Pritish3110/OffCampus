@@ -1,16 +1,20 @@
 import { useEffect, useState } from "react";
-import { Download, RefreshCw, SearchCheck } from "lucide-react";
-import { fetchExportPreview, fetchLogs, fetchStatus, queueScrape } from "../api/client";
+import { Download, MailSearch, RefreshCw, SearchCheck } from "lucide-react";
+import { fetchExportPreview, fetchLogs, fetchProfile, fetchStatus, queueScrape, scanEmailInbox, updateProfile } from "../api/client";
 import LoadingSpinner from "../components/LoadingSpinner";
 import LogPanel from "../components/LogPanel";
 import { useToast } from "../components/ToastProvider";
+import { getStatusChartColor } from "../utils/statusTheme";
 
-function MetricCard({ label, value, hint }) {
+function MetricCard({ label, value, hint, accent }) {
   return (
     <div className="surface-card p-5">
-      <p className="text-xs uppercase tracking-[0.18em] text-white/45">{label}</p>
-      <p className="mt-4 text-4xl font-semibold text-white">{value}</p>
-      <p className="mt-2 text-sm text-white/55">{hint}</p>
+      <div className="flex items-center justify-between gap-3">
+        <p className="section-label">{label}</p>
+        <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: accent }} />
+      </div>
+      <p className="mt-4 text-4xl font-semibold text-primary">{value}</p>
+      <p className="mt-2 text-sm text-secondary">{hint}</p>
     </div>
   );
 }
@@ -18,21 +22,21 @@ function MetricCard({ label, value, hint }) {
 function TaskList({ tasks }) {
   return (
     <section className="surface-card p-5">
-      <p className="text-xs uppercase tracking-[0.18em] text-white/45">Background tasks</p>
-      <h2 className="mt-2 text-lg font-semibold text-white">Worker activity</h2>
+      <p className="section-label">Background tasks</p>
+      <h2 className="mt-2 text-lg font-semibold text-primary">Worker activity</h2>
       <div className="mt-4 space-y-3">
         {tasks.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[#222222] px-4 py-6 text-sm text-white/50">
+          <div className="surface-dashed px-4 py-6 text-sm text-secondary">
             No tasks have run yet.
           </div>
         ) : (
           tasks.map((task) => (
-            <div key={task.id} className="rounded-xl border border-[#222222] bg-[#0d0d0d] px-4 py-3">
+            <div key={task.id} className="surface-muted px-4 py-3">
               <div className="flex items-center justify-between gap-3">
-                <span className="text-sm font-medium text-white">{task.task_type}</span>
-                <span className="text-xs uppercase tracking-[0.16em] text-white/45">{task.status}</span>
+                <span className="text-sm font-medium text-primary">{task.task_type}</span>
+                <span className="section-label">{task.status}</span>
               </div>
-              <p className="mt-2 text-sm text-white/60">{task.detail || "No detail available."}</p>
+              <p className="mt-2 text-sm text-secondary">{task.detail || "No detail available."}</p>
             </div>
           ))
         )}
@@ -66,20 +70,20 @@ function ExportPanel({ preview }) {
     <section className="surface-card p-5">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <p className="text-xs uppercase tracking-[0.18em] text-white/45">Export</p>
-          <h2 className="mt-2 text-lg font-semibold text-white">Saved job files</h2>
+          <p className="section-label">Export</p>
+          <h2 className="mt-2 text-lg font-semibold text-primary">Saved job files</h2>
         </div>
-        <Download size={18} className="text-white/60" />
+        <Download size={18} className="text-secondary" />
       </div>
 
-      <div className="mt-4 space-y-4 rounded-xl border border-[#222222] bg-[#0d0d0d] p-4">
+      <div className="mt-4 space-y-4 surface-muted p-4">
         <div>
-          <p className="text-xs uppercase tracking-[0.16em] text-white/40">Text path</p>
-          <p className="mt-1 text-sm text-white/70">{preview?.text_path || "Not generated yet"}</p>
+          <p className="section-label">Text path</p>
+          <p className="mt-1 text-sm text-secondary">{preview?.text_path || "Not generated yet"}</p>
         </div>
         <div>
-          <p className="text-xs uppercase tracking-[0.16em] text-white/40">JSON path</p>
-          <p className="mt-1 text-sm text-white/70">{preview?.json_path || "Not generated yet"}</p>
+          <p className="section-label">JSON path</p>
+          <p className="mt-1 text-sm text-secondary">{preview?.json_path || "Not generated yet"}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={downloadText} className="button-secondary">
@@ -98,21 +102,25 @@ export default function DashboardPage() {
   const [statusData, setStatusData] = useState(null);
   const [logs, setLogs] = useState([]);
   const [preview, setPreview] = useState(null);
+  const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [queueing, setQueueing] = useState(false);
+  const [scanningEmail, setScanningEmail] = useState(false);
   const { pushToast } = useToast();
 
   const loadDashboard = async () => {
     setLoading(true);
     try {
-      const [statusResponse, logsResponse, previewResponse] = await Promise.all([
+      const [statusResponse, logsResponse, previewResponse, profileResponse] = await Promise.all([
         fetchStatus(),
         fetchLogs(),
-        fetchExportPreview()
+        fetchExportPreview(),
+        fetchProfile()
       ]);
       setStatusData(statusResponse);
       setLogs(logsResponse);
       setPreview(previewResponse);
+      setProfile(profileResponse);
     } finally {
       setLoading(false);
     }
@@ -124,6 +132,32 @@ export default function DashboardPage() {
     return () => window.clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    if (!profile?.email_auto_scan_enabled) {
+      return undefined;
+    }
+
+    const timer = window.setInterval(async () => {
+      if (scanningEmail) {
+        return;
+      }
+      setScanningEmail(true);
+      try {
+        const response = await scanEmailInbox();
+        if (response.updates > 0) {
+          pushToast("Email scan complete", "INFO");
+        }
+        await loadDashboard();
+      } catch (error) {
+        pushToast(error.response?.data?.detail || "Email scan failed", "ERROR");
+      } finally {
+        setScanningEmail(false);
+      }
+    }, 90000);
+
+    return () => window.clearInterval(timer);
+  }, [profile?.email_auto_scan_enabled, scanningEmail]);
+
   const startScrape = async () => {
     setQueueing(true);
     try {
@@ -134,6 +168,41 @@ export default function DashboardPage() {
       pushToast(error.response?.data?.detail || "Unable to start scrape", "ERROR");
     } finally {
       setQueueing(false);
+    }
+  };
+
+  const startEmailScan = async (silent = false) => {
+    if (scanningEmail) {
+      return;
+    }
+
+    setScanningEmail(true);
+    try {
+      const response = await scanEmailInbox();
+      if (!silent || response.updates > 0) {
+        pushToast("Email scan complete", "INFO");
+      }
+      await loadDashboard();
+    } catch (error) {
+      pushToast(error.response?.data?.detail || "Email scan failed", "ERROR");
+    } finally {
+      setScanningEmail(false);
+    }
+  };
+
+  const toggleAutoScan = async () => {
+    if (!profile) {
+      return;
+    }
+
+    try {
+      const updatedProfile = await updateProfile({
+        email_auto_scan_enabled: !profile.email_auto_scan_enabled
+      });
+      setProfile(updatedProfile);
+      pushToast(updatedProfile.email_auto_scan_enabled ? "Auto Scan enabled" : "Auto Scan disabled", "INFO");
+    } catch (error) {
+      pushToast(error.response?.data?.detail || "Unable to update email scan setting", "ERROR");
     }
   };
 
@@ -150,10 +219,10 @@ export default function DashboardPage() {
       <section className="surface-card p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <p className="text-xs uppercase tracking-[0.18em] text-white/45">Overview</p>
-            <h1 className="mt-2 text-3xl font-semibold text-white">Automation overview</h1>
-            <p className="mt-2 max-w-2xl text-sm text-white/55">
-              Queue headless LinkedIn scraping, monitor task health, and review exported files without leaving the dashboard.
+            <p className="section-label">Overview</p>
+            <h1 className="mt-2 page-title">Automation overview</h1>
+            <p className="mt-2 max-w-2xl text-sm text-secondary">
+              Queue headless LinkedIn scraping, monitor task health, scan Gmail for updates, and review exported files without leaving the dashboard.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -161,19 +230,36 @@ export default function DashboardPage() {
               <SearchCheck size={16} />
               {queueing ? "Starting..." : "Scrape jobs"}
             </button>
+            <button type="button" onClick={() => startEmailScan(false)} disabled={scanningEmail} className="button-secondary">
+              <MailSearch size={16} />
+              {scanningEmail ? "Scanning..." : "Scan My Email"}
+            </button>
             <button type="button" onClick={loadDashboard} className="button-secondary">
               <RefreshCw size={16} />
               Refresh
             </button>
           </div>
         </div>
+
+        <div className="mt-5 flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={toggleAutoScan}
+            className={`button-secondary ${profile?.email_auto_scan_enabled ? "border-[color:var(--text-primary)] bg-[color:var(--text-primary)] text-[color:var(--bg)]" : ""}`}
+          >
+            Auto Scan {profile?.email_auto_scan_enabled ? "On" : "Off"}
+          </button>
+          <p className="text-sm text-secondary">
+            Gmail scanning checks LinkedIn application emails and updates statuses like Interview, Offer, and Rejected.
+          </p>
+        </div>
       </section>
 
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <MetricCard label="Jobs Scraped" value={statusData?.counts.total_jobs || 0} hint="Jobs synced to file and database." />
-        <MetricCard label="Applied" value={statusData?.counts.applied || 0} hint="Successful Easy Apply submissions." />
-        <MetricCard label="Pending" value={statusData?.counts.pending || 0} hint="Waiting on follow-up answers." />
-        <MetricCard label="Skipped" value={statusData?.counts.skipped || 0} hint="Jobs without Easy Apply or skipped." />
+        <MetricCard label="Jobs Scraped" value={statusData?.counts.total_jobs || 0} hint="Jobs synced to file and database." accent={getStatusChartColor("Not Applied")} />
+        <MetricCard label="Applied" value={statusData?.counts.applied || 0} hint="Successful Easy Apply submissions." accent={getStatusChartColor("Applied")} />
+        <MetricCard label="Pending" value={statusData?.counts.pending || 0} hint="Waiting on follow-up answers." accent={getStatusChartColor("Pending")} />
+        <MetricCard label="Manual Required" value={statusData?.counts.manual_required || 0} hint="Jobs that need LinkedIn continuation." accent={getStatusChartColor("Manual Apply Required")} />
       </section>
 
       <div className="grid gap-6 xl:grid-cols-[0.95fr_1.05fr]">

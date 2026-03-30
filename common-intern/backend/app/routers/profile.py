@@ -8,6 +8,12 @@ from ..deps import get_current_user, get_db
 from ..models import User, UserProfile
 from ..schemas import ProfileRead, ProfileUpdate
 from ..security import encrypt_secret
+from ..services.profile_service import (
+    dump_education,
+    dump_experience,
+    dump_skills,
+    serialize_profile,
+)
 
 
 router = APIRouter(tags=["profile"])
@@ -23,6 +29,7 @@ def _get_or_create_profile(db: Session, user: User) -> UserProfile:
         full_name=user.name,
         preferred_title="Software Engineer",
         preferred_location="India",
+        email_auto_scan_enabled=False,
     )
     db.add(profile)
     db.commit()
@@ -36,7 +43,7 @@ def get_profile(
     current_user: User = Depends(get_current_user),
 ):
     profile = _get_or_create_profile(db, current_user)
-    return ProfileRead.model_validate(profile)
+    return serialize_profile(profile, current_user)
 
 
 @router.put("/profile", response_model=ProfileRead)
@@ -47,28 +54,47 @@ def update_profile(
 ):
     profile = _get_or_create_profile(db, current_user)
 
-    for field in [
+    simple_profile_fields = [
         "full_name",
         "phone_number",
-        "skills",
-        "experience",
-        "education",
+        "location",
         "preferred_title",
         "preferred_location",
-    ]:
+    ]
+    for field in simple_profile_fields:
         value = getattr(payload, field)
         if value is not None:
             setattr(profile, field, value)
 
-    if payload.linkedin_email:
-        current_user.linkedin_email = payload.linkedin_email
-    if payload.linkedin_password:
-        current_user.linkedin_password_encrypted = encrypt_secret(payload.linkedin_password)
+    skills_json = dump_skills(payload.skills)
+    if skills_json is not None:
+        profile.skills = skills_json
+
+    education_json = dump_education(payload.education)
+    if education_json is not None:
+        profile.education = education_json
+
+    experience_json = dump_experience(payload.experience)
+    if experience_json is not None:
+        profile.experience = experience_json
+
+    if payload.email_auto_scan_enabled is not None:
+        profile.email_auto_scan_enabled = payload.email_auto_scan_enabled
+
+    if payload.linkedin_email is not None and payload.linkedin_email.strip():
+        current_user.linkedin_email = payload.linkedin_email.strip()
+    if payload.linkedin_password is not None and payload.linkedin_password.strip():
+        current_user.linkedin_password_encrypted = encrypt_secret(payload.linkedin_password.strip())
+    if payload.gmail_email is not None:
+        current_user.gmail_email = payload.gmail_email.strip() or None
+    if payload.gmail_password is not None and payload.gmail_password.strip():
+        current_user.gmail_password_encrypted = encrypt_secret(payload.gmail_password.strip())
 
     db.add_all([profile, current_user])
     db.commit()
     db.refresh(profile)
-    return ProfileRead.model_validate(profile)
+    db.refresh(current_user)
+    return serialize_profile(profile, current_user)
 
 
 @router.post("/profile/resume", response_model=ProfileRead)
@@ -89,5 +115,4 @@ def upload_resume(
     db.add(profile)
     db.commit()
     db.refresh(profile)
-    return ProfileRead.model_validate(profile)
-
+    return serialize_profile(profile, current_user)

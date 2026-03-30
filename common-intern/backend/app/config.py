@@ -13,6 +13,9 @@ class Settings:
     linkedin_rate_limit_seconds: float = float(os.getenv("LINKEDIN_RATE_LIMIT_SECONDS", "2.2"))
     selenium_retry_attempts: int = int(os.getenv("SELENIUM_RETRY_ATTEMPTS", "3"))
     selenium_timeout_seconds: int = int(os.getenv("SELENIUM_TIMEOUT_SECONDS", "30"))
+    gmail_imap_host: str = os.getenv("GMAIL_IMAP_HOST", "imap.gmail.com")
+    gmail_imap_port: int = int(os.getenv("GMAIL_IMAP_PORT", "993"))
+    email_scan_message_limit: int = int(os.getenv("EMAIL_SCAN_MESSAGE_LIMIT", "80"))
 
     @property
     def project_root(self) -> Path:

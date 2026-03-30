@@ -38,59 +38,59 @@ export default function SignupPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center px-4 py-10">
+    <div className="app-shell flex min-h-screen items-center justify-center px-4 py-10">
       <div className="surface-card grid w-full max-w-6xl overflow-hidden lg:grid-cols-[0.95fr_1.05fr]">
-        <section className="border-b border-[#222222] bg-[#0d0d0d] p-10 lg:border-b-0 lg:border-r">
-          <p className="text-xs uppercase tracking-[0.2em] text-white/45">Create account</p>
-          <h1 className="mt-6 text-4xl font-semibold leading-tight text-white">
+        <section className="surface-muted border-b border-[color:var(--border)] p-10 lg:border-b-0 lg:border-r">
+          <p className="section-label">Create account</p>
+          <h1 className="mt-6 text-4xl font-semibold leading-tight text-primary">
             Build your automation workspace.
           </h1>
-          <p className="mt-4 max-w-lg text-base leading-7 text-white/60">
-            Store your LinkedIn credentials securely in the backend, save your resume and profile data, and start background scraping from the dashboard.
+          <p className="mt-4 max-w-lg text-base leading-7 text-secondary">
+            Store LinkedIn credentials securely in the backend, save your resume and profile data, and start background scraping from the dashboard.
           </p>
         </section>
 
         <section className="p-8 sm:p-10">
-          <p className="text-xs uppercase tracking-[0.2em] text-white/45">Signup</p>
-          <h2 className="mt-3 text-3xl font-semibold text-white">Create an account</h2>
-          <p className="mt-2 text-sm text-white/55">Everything runs through this account once you are inside.</p>
+          <p className="section-label">Signup</p>
+          <h2 className="mt-3 text-3xl font-semibold text-primary">Create an account</h2>
+          <p className="mt-2 text-sm text-secondary">Everything runs through this account once you are inside.</p>
 
           <form onSubmit={handleSubmit} className="mt-8 grid gap-4 sm:grid-cols-2">
             <label className="block sm:col-span-2">
-              <span className="mb-2 block text-sm font-medium text-white">Name</span>
+              <span className="mb-2 block text-sm font-medium text-primary">Name</span>
               <input name="name" value={form.name} onChange={handleChange} className="input-shell" />
             </label>
 
             <label className="block sm:col-span-2">
-              <span className="mb-2 block text-sm font-medium text-white">Email</span>
+              <span className="mb-2 block text-sm font-medium text-primary">Email</span>
               <input name="email" type="email" value={form.email} onChange={handleChange} className="input-shell" />
             </label>
 
             <label className="block sm:col-span-2">
-              <span className="mb-2 block text-sm font-medium text-white">Password</span>
+              <span className="mb-2 block text-sm font-medium text-primary">Password</span>
               <input name="password" type="password" value={form.password} onChange={handleChange} className="input-shell" />
             </label>
 
             <label className="block sm:col-span-2">
-              <span className="mb-2 block text-sm font-medium text-white">LinkedIn Email</span>
+              <span className="mb-2 block text-sm font-medium text-primary">LinkedIn Email</span>
               <input name="linkedin_email" type="email" value={form.linkedin_email} onChange={handleChange} className="input-shell" />
             </label>
 
             <label className="block sm:col-span-2">
-              <span className="mb-2 block text-sm font-medium text-white">LinkedIn Password</span>
+              <span className="mb-2 block text-sm font-medium text-primary">LinkedIn Password</span>
               <input name="linkedin_password" type="password" value={form.linkedin_password} onChange={handleChange} className="input-shell" />
             </label>
 
-            {error ? <p className="sm:col-span-2 text-sm text-white/70">{error}</p> : null}
+            {error ? <p className="sm:col-span-2 text-sm text-red-400">{error}</p> : null}
 
             <button type="submit" disabled={submitting} className="button-primary sm:col-span-2">
               {submitting ? <LoadingSpinner label="Creating account..." /> : "Create account"}
             </button>
           </form>
 
-          <p className="mt-6 text-sm text-white/55">
+          <p className="mt-6 text-sm text-secondary">
             Already have an account?{" "}
-            <Link to="/login" className="font-medium text-white underline underline-offset-4">
+            <Link to="/login" className="subtle-link font-medium">
               Log in
             </Link>
           </p>
