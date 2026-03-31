@@ -26,14 +26,21 @@ def find_easy_apply_button(driver):
 
 
 def apply_jobs(driver, job_links):
-    """Open each job link and click Easy Apply when available."""
+    """Open each Easy Apply job and click Easy Apply when available."""
     if not job_links:
-        print("Collected 0 job links")
+        print("Collected 0 jobs")
         return
 
     easy_apply_count = 0
 
-    for job_link in sorted(job_links):
+    easy_apply_jobs = [job for job in job_links if job.get("category") == "Easy Apply"]
+    manual_jobs = [job for job in job_links if job.get("category") != "Easy Apply"]
+
+    for job in manual_jobs:
+        print(f"Manual Apply required: {job['title']} | {job['company']} | {job['link']}")
+
+    for job in sorted(easy_apply_jobs, key=lambda item: (item["title"].lower(), item["company"].lower())):
+        job_link = job["link"]
         print(f"Opening job link: {job_link}")
         driver.get(job_link)
         WebDriverWait(driver, 20).until(EC.presence_of_element_located((By.TAG_NAME, "body")))

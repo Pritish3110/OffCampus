@@ -34,28 +34,57 @@ class LoginRequest(BaseModel):
 
 
 class ProfileUpdate(BaseModel):
+    email: Optional[str] = None
     full_name: Optional[str] = None
     phone_number: Optional[str] = None
     skills: Optional[str] = None
     experience: Optional[str] = None
     education: Optional[str] = None
+    degree: Optional[str] = None
+    university: Optional[str] = None
+    graduation_year: Optional[str] = None
+    current_role: Optional[str] = None
+    current_company: Optional[str] = None
+    experience_duration: Optional[str] = None
     preferred_title: Optional[str] = None
     preferred_location: Optional[str] = None
     linkedin_email: Optional[str] = None
     linkedin_password: Optional[str] = None
+    email_scan_address: Optional[str] = None
+    email_scan_password: Optional[str] = None
+    email_scan_enabled: Optional[bool] = None
+    email_scan_auto: Optional[bool] = None
 
 
-class ProfileRead(ORMModel):
+class ProfileRead(BaseModel):
     id: int
     user_id: int
+    email: str
+    linkedin_email: str
     full_name: Optional[str]
     phone_number: Optional[str]
     resume_path: Optional[str]
     skills: Optional[str]
     experience: Optional[str]
     education: Optional[str]
+    degree: Optional[str]
+    university: Optional[str]
+    graduation_year: Optional[str]
+    current_role: Optional[str]
+    current_company: Optional[str]
+    experience_duration: Optional[str]
     preferred_title: str
     preferred_location: str
+    email_scan_address: Optional[str]
+    email_scan_enabled: bool
+    email_scan_auto: bool
+    email_scan_last_scanned_at: Optional[datetime]
+    email_scan_password_set: bool
+    resume_top_skills: List[str] = []
+    resume_top_roles: List[str] = []
+    resume_keyword_frequency: List[dict] = []
+    suggested_search_query: Optional[str] = None
+    resume_last_analyzed_at: Optional[datetime] = None
     updated_at: datetime
 
 
@@ -67,16 +96,40 @@ class ScrapeRequest(BaseModel):
 class ExportedJob(BaseModel):
     title: str
     company: str
+    location: str = ""
+    category: str = "Manual Apply"
     link: str
+    source: str = ""
+    platform: str = ""
+    posted_at: Optional[datetime] = None
+    posted_ts: Optional[int] = None
+    posted_label: str = ""
+    status: str = "Not Applied"
+    relevance_score: Optional[float] = None
+    match_percentage: Optional[int] = None
+    apply_mode: str = "manual"
+    feasibility: str = "manual"
+    manual_reason: Optional[str] = None
 
 
 class JobRead(ORMModel):
     id: int
     title: str
     company: str
+    location: Optional[str]
     link: str
+    category: str
     source: str
+    platform: str
+    posted_at: Optional[datetime]
+    posted_ts: Optional[int]
+    posted_label: Optional[str]
     status: str
+    relevance_score: Optional[float]
+    match_percentage: Optional[int]
+    apply_mode: str
+    feasibility: Optional[str]
+    manual_reason: Optional[str]
     applied_date: Optional[datetime]
     bookmarked: bool
     last_error: Optional[str]
@@ -87,6 +140,16 @@ class JobRead(ORMModel):
 class JobListResponse(BaseModel):
     items: List[JobRead]
     total: int
+
+
+class JobRecommendationRead(BaseModel):
+    id: int
+    user_id: int
+    job_id: int
+    score: float
+    reasons_json: Optional[str]
+    created_at: datetime
+    job: JobRead
 
 
 class BookmarkRequest(BaseModel):
@@ -135,10 +198,17 @@ class ApplicationRead(ORMModel):
 
 class StatusCounts(BaseModel):
     total_jobs: int
+    easy_apply_jobs: int
+    manual_apply_jobs: int
     applied: int
     pending: int
     skipped: int
     failed: int
+    manual_required: int
+    in_review: int
+    rejected: int
+    interview: int
+    offer: int
     bookmarked: int
 
 
@@ -163,6 +233,8 @@ class TimelinePoint(BaseModel):
     applied: int
     in_review: int
     rejected: int
+    interview: int
+    offer: int
 
 
 class LogRead(BaseModel):

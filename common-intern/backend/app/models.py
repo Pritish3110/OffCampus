@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import relationship
 
 from .database import Base
@@ -31,6 +31,7 @@ class User(TimestampMixin, Base):
     sessions = relationship("UserSession", back_populates="user", cascade="all, delete-orphan")
     tasks = relationship("AutomationTask", back_populates="user", cascade="all, delete-orphan")
     logs = relationship("AutomationLog", back_populates="user", cascade="all, delete-orphan")
+    recommendations = relationship("JobRecommendation", back_populates="user", cascade="all, delete-orphan")
 
 
 class UserProfile(TimestampMixin, Base):
@@ -44,8 +45,24 @@ class UserProfile(TimestampMixin, Base):
     skills = Column(Text, nullable=True)
     experience = Column(Text, nullable=True)
     education = Column(Text, nullable=True)
+    degree = Column(String(255), nullable=True)
+    university = Column(String(255), nullable=True)
+    graduation_year = Column(String(20), nullable=True)
+    current_role = Column(String(255), nullable=True)
+    current_company = Column(String(255), nullable=True)
+    experience_duration = Column(String(100), nullable=True)
     preferred_title = Column(String(255), default="Software Engineer", nullable=False)
     preferred_location = Column(String(255), default="India", nullable=False)
+    email_scan_address = Column(String(255), nullable=True)
+    email_scan_password_encrypted = Column(Text, nullable=True)
+    email_scan_enabled = Column(Boolean, default=False, nullable=False)
+    email_scan_auto = Column(Boolean, default=False, nullable=False)
+    email_scan_last_scanned_at = Column(DateTime, nullable=True)
+    resume_top_skills_json = Column(Text, nullable=True)
+    resume_top_roles_json = Column(Text, nullable=True)
+    resume_keyword_frequency_json = Column(Text, nullable=True)
+    suggested_search_query = Column(String(255), nullable=True)
+    resume_last_analyzed_at = Column(DateTime, nullable=True)
 
     user = relationship("User", back_populates="profile")
 
@@ -58,15 +75,30 @@ class Job(TimestampMixin, Base):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     title = Column(String(255), nullable=False)
     company = Column(String(255), nullable=False)
+    location = Column(String(255), nullable=True)
     link = Column(Text, nullable=False)
+    category = Column(String(50), default="Manual Apply", nullable=False)
     source = Column(String(50), default="LinkedIn", nullable=False)
+    platform = Column(String(100), default="LinkedIn", nullable=False)
+    posted_at = Column(DateTime, nullable=True)
+    posted_ts = Column(Integer, nullable=True, index=True)
+    posted_label = Column(String(100), nullable=True)
     status = Column(String(50), default="Not Applied", nullable=False)
+    relevance_score = Column(Float, nullable=True)
+    match_percentage = Column(Integer, nullable=True)
+    apply_mode = Column(String(50), default="manual", nullable=False)
+    manual_reason = Column(Text, nullable=True)
     applied_date = Column(DateTime, nullable=True)
     bookmarked = Column(Boolean, default=False, nullable=False)
     last_error = Column(Text, nullable=True)
 
     user = relationship("User", back_populates="jobs")
     applications = relationship("Application", back_populates="job", cascade="all, delete-orphan")
+    recommendations = relationship("JobRecommendation", back_populates="job", cascade="all, delete-orphan")
+
+    @property
+    def feasibility(self) -> str:
+        return self.apply_mode or "manual"
 
 
 class Application(Base):
@@ -127,6 +159,21 @@ class AutomationLog(Base):
     task = relationship("AutomationTask", back_populates="logs")
 
 
+class JobRecommendation(Base):
+    __tablename__ = "job_recommendations"
+    __table_args__ = (UniqueConstraint("user_id", "job_id", name="uq_user_job_recommendation"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    job_id = Column(Integer, ForeignKey("jobs.id"), nullable=False, index=True)
+    score = Column(Float, nullable=False)
+    reasons_json = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    user = relationship("User", back_populates="recommendations")
+    job = relationship("Job", back_populates="recommendations")
+
+
 class UserSession(Base):
     __tablename__ = "user_sessions"
 
@@ -137,4 +184,3 @@ class UserSession(Base):
     created_at = Column(DateTime, default=utcnow, nullable=False)
 
     user = relationship("User", back_populates="sessions")
-

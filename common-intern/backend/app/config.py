@@ -13,6 +13,9 @@ class Settings:
     linkedin_rate_limit_seconds: float = float(os.getenv("LINKEDIN_RATE_LIMIT_SECONDS", "2.2"))
     selenium_retry_attempts: int = int(os.getenv("SELENIUM_RETRY_ATTEMPTS", "3"))
     selenium_timeout_seconds: int = int(os.getenv("SELENIUM_TIMEOUT_SECONDS", "30"))
+    job_recency_days: int = int(os.getenv("JOB_RECENCY_DAYS", "7"))
+    job_score_threshold: float = float(os.getenv("JOB_SCORE_THRESHOLD", "0.4"))
+    max_recommendations: int = int(os.getenv("MAX_RECOMMENDATIONS", "40"))
 
     @property
     def project_root(self) -> Path:

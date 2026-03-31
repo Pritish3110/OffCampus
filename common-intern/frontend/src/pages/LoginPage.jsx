@@ -1,21 +1,52 @@
 import { Link, useNavigate } from "react-router-dom";
-import { useState } from "react";
+import { ArrowRight, ShieldCheck } from "lucide-react";
+import { useMemo, useState } from "react";
 import { useAuth } from "../auth/AuthProvider";
+import AuthField from "../components/AuthField";
 import LoadingSpinner from "../components/LoadingSpinner";
+
+function validate(form) {
+  const nextErrors = {};
+  if (!form.email.trim()) {
+    nextErrors.email = "Email is required.";
+  }
+  if (!form.password.trim()) {
+    nextErrors.password = "Password is required.";
+  }
+  return nextErrors;
+}
 
 export default function LoginPage() {
   const navigate = useNavigate();
   const { login } = useAuth();
-  const [form, setForm] = useState({ email: "", password: "" });
+  const [form, setForm] = useState({ email: "", password: "", remember_me: true });
+  const [errors, setErrors] = useState({});
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  const canSubmit = useMemo(
+    () => Boolean(form.email.trim() && form.password.trim() && !submitting),
+    [form.email, form.password, submitting]
+  );
+
   const handleChange = (event) => {
-    setForm({ ...form, [event.target.name]: event.target.value });
+    const { name, value, type, checked } = event.target;
+    setForm((current) => ({
+      ...current,
+      [name]: type === "checkbox" ? checked : value
+    }));
+    setErrors((current) => ({ ...current, [name]: "" }));
+    setError("");
   };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    const validationErrors = validate(form);
+    setErrors(validationErrors);
+    if (Object.keys(validationErrors).length > 0) {
+      return;
+    }
+
     setSubmitting(true);
     setError("");
 
@@ -23,65 +54,96 @@ export default function LoginPage() {
       await login(form);
       navigate("/dashboard");
     } catch (requestError) {
-      setError(requestError.response?.data?.detail || "Login failed.");
+      if (!requestError.response) {
+        setError("Cannot reach the backend API. Start the FastAPI server and try again.");
+      } else {
+        setError(requestError.response?.data?.detail || "Login failed.");
+      }
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center px-4 py-10">
-      <div className="surface-card grid w-full max-w-5xl overflow-hidden lg:grid-cols-[1.05fr_0.95fr]">
-        <section className="border-b border-[#222222] bg-[#0d0d0d] p-10 lg:border-b-0 lg:border-r">
-          <p className="text-xs uppercase tracking-[0.2em] text-white/45">LinkedIn Job Automation</p>
-          <h1 className="mt-6 text-4xl font-semibold leading-tight text-white">
-            Track internships and applications from one quiet dashboard.
-          </h1>
-          <p className="mt-4 max-w-lg text-base leading-7 text-white/60">
-            Scrape jobs in the background, queue Easy Apply tasks, review logs, and keep your pipeline organized without leaving the app.
-          </p>
-        </section>
+    <div className="app-shell flex min-h-screen items-center justify-center px-4 py-10">
+      <div className="surface-card grid w-full max-w-6xl overflow-hidden lg:grid-cols-[1.04fr_0.96fr]">
+        <section className="panel-muted relative overflow-hidden border-b border-[color:var(--border)] p-10 lg:border-b-0 lg:border-r">
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(14,165,233,0.12),transparent_34%),radial-gradient(circle_at_bottom_right,rgba(34,197,94,0.12),transparent_30%)]" />
+          <div className="relative">
+            <p className="section-kicker">Automation Workspace</p>
+            <h1 className="mt-6 max-w-xl text-[2rem] font-semibold leading-tight">
+              Re-open your job automation system in one clean, secure workspace.
+            </h1>
+            <p className="body-copy mt-4 max-w-lg">
+              Track public job feeds, automate eligible LinkedIn applications, resume interrupted flows,
+              and keep your application history synced from the same dashboard.
+            </p>
+
+            <div className="mt-10 grid gap-4 sm:grid-cols-2">
+              <div className="surface-card p-4">
+                <p className="section-kicker">Scraping</p>
+                <p className="mt-2 text-sm muted-text">Multi-source public job discovery with resume-based scoring.</p>
+              </div>
+              <div className="surface-card p-4">
+                <p className="section-kicker">Tracking</p>
+                <p className="mt-2 text-sm muted-text">Applications, interviews, and offers stay in one timeline.</p>
+              </div>
+            </div>
+          </div>
+          </section>
 
         <section className="p-8 sm:p-10">
-          <p className="text-xs uppercase tracking-[0.2em] text-white/45">Login</p>
-          <h2 className="mt-3 text-3xl font-semibold text-white">Welcome back</h2>
-          <p className="mt-2 text-sm text-white/55">Use your account to reopen the automation workspace.</p>
+          <p className="section-kicker">Login</p>
+          <h2 className="page-title mt-3">Welcome back</h2>
+          <p className="body-copy mt-2">Sign in to continue where your last automation cycle left off.</p>
 
           <form onSubmit={handleSubmit} className="mt-8 space-y-4">
-            <label className="block">
-              <span className="mb-2 block text-sm font-medium text-white">Email</span>
-              <input
-                name="email"
-                type="email"
-                value={form.email}
-                onChange={handleChange}
-                className="input-shell"
-                placeholder="you@example.com"
-              />
+            <AuthField
+              label="Email"
+              name="email"
+              type="email"
+              value={form.email}
+              onChange={handleChange}
+              autoComplete="email"
+              error={errors.email}
+              required
+            />
+
+            <AuthField
+              label="Password"
+              name="password"
+              type="password"
+              value={form.password}
+              onChange={handleChange}
+              autoComplete="current-password"
+              error={errors.password}
+              required
+            />
+
+            <label className="flex items-center justify-between gap-3 rounded-2xl border border-[color:var(--border)] px-4 py-3 text-sm">
+              <span className="flex items-center gap-3">
+                <input
+                  name="remember_me"
+                  type="checkbox"
+                  checked={form.remember_me}
+                  onChange={handleChange}
+                  className="h-4 w-4 rounded border-[color:var(--border)]"
+                />
+                Remember me on this device
+              </span>
+              <ShieldCheck size={16} className="muted-icon" />
             </label>
 
-            <label className="block">
-              <span className="mb-2 block text-sm font-medium text-white">Password</span>
-              <input
-                name="password"
-                type="password"
-                value={form.password}
-                onChange={handleChange}
-                className="input-shell"
-                placeholder="••••••••"
-              />
-            </label>
+            {error ? <p className="text-sm text-red-600">{error}</p> : null}
 
-            {error ? <p className="text-sm text-white/70">{error}</p> : null}
-
-            <button type="submit" disabled={submitting} className="button-primary w-full">
-              {submitting ? <LoadingSpinner label="Signing in..." /> : "Log in"}
+            <button type="submit" disabled={!canSubmit} className="button-primary w-full">
+              {submitting ? <LoadingSpinner label="Signing in..." /> : <><ArrowRight size={16} /> Log in</>}
             </button>
           </form>
 
-          <p className="mt-6 text-sm text-white/55">
+          <p className="mt-6 text-sm muted-text">
             New here?{" "}
-            <Link to="/signup" className="font-medium text-white underline underline-offset-4">
+            <Link to="/signup" className="font-medium underline underline-offset-4">
               Create an account
             </Link>
           </p>

@@ -1,11 +1,18 @@
 import axios from "axios";
 
+const configuredApiUrl = (import.meta.env.VITE_API_URL || "").trim();
+const TOKEN_KEY = "job_automation_token";
+
+function readStoredToken() {
+  return localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY);
+}
+
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || "http://localhost:8000"
+  baseURL: configuredApiUrl || "http://127.0.0.1:8000"
 });
 
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem("job_automation_token");
+  const token = readStoredToken();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
@@ -25,10 +32,11 @@ export const uploadResume = async (file) => {
   })).data;
 };
 export const queueScrape = async (payload = {}) => (await api.post("/scrape", payload)).data;
-export const fetchJobs = async () => (await api.get("/jobs/dashboard")).data;
+export const fetchJobs = async (params = {}) => (await api.get("/jobs/dashboard", { params })).data;
 export const fetchJob = async (jobId) => (await api.get(`/jobs/${jobId}`)).data;
 export const toggleBookmark = async (jobId, bookmarked) => (await api.post(`/jobs/${jobId}/bookmark`, { bookmarked })).data;
 export const queueApply = async (jobId) => (await api.post("/apply", { job_id: jobId })).data;
+export const queueEmailScan = async () => (await api.post("/email/scan")).data;
 export const fetchStatus = async () => (await api.get("/status")).data;
 export const fetchTimeline = async () => (await api.get("/analytics/timeline")).data;
 export const fetchLogs = async () => (await api.get("/logs")).data;

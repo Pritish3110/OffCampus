@@ -4,12 +4,12 @@ const ToastContext = createContext(null);
 
 function ToastItem({ toast }) {
   return (
-    <div className="surface-card min-w-[260px] px-4 py-3">
+    <div className="toast-shell surface-card min-w-[260px] px-4 py-3">
       <div className="flex items-center justify-between gap-3">
-        <span className="text-xs uppercase tracking-[0.18em] text-white/55">{toast.type}</span>
-        <span className="text-[11px] text-white/40">{toast.id}</span>
+        <span className="section-kicker">{toast.type}</span>
+        <span className="text-[11px] muted-text">{new Date(toast.id).toLocaleTimeString()}</span>
       </div>
-      <p className="mt-2 text-sm text-white">{toast.message}</p>
+      <p className="mt-2 text-sm">{toast.message}</p>
     </div>
   );
 }

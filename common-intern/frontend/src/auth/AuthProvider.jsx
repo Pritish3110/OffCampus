@@ -2,22 +2,46 @@ import { createContext, useContext, useEffect, useState } from "react";
 import { fetchCurrentUser, loginRequest, signupRequest } from "../api/client";
 
 const AuthContext = createContext(null);
+const TOKEN_KEY = "job_automation_token";
+const USER_KEY = "job_automation_user";
+
+function readStoredValue(key) {
+  return localStorage.getItem(key) || sessionStorage.getItem(key);
+}
+
+function clearStoredSession() {
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(USER_KEY);
+  sessionStorage.removeItem(TOKEN_KEY);
+  sessionStorage.removeItem(USER_KEY);
+}
+
+function getActiveStorage() {
+  return localStorage.getItem(TOKEN_KEY) ? localStorage : sessionStorage;
+}
 
 function LoadingScreen() {
   return (
-    <div className="flex min-h-screen items-center justify-center text-white">
+    <div className="app-shell flex min-h-screen items-center justify-center">
       <div className="surface-card px-6 py-5 text-sm font-medium">Loading platform...</div>
     </div>
   );
 }
 
 export function AuthProvider({ children }) {
-  const [token, setToken] = useState(() => localStorage.getItem("job_automation_token"));
+  const [token, setToken] = useState(() => readStoredValue(TOKEN_KEY));
   const [user, setUser] = useState(() => {
-    const raw = localStorage.getItem("job_automation_user");
+    const raw = readStoredValue(USER_KEY);
     return raw ? JSON.parse(raw) : null;
   });
   const [booting, setBooting] = useState(true);
+
+  const refreshUser = async () => {
+    const currentUser = await fetchCurrentUser();
+    setUser(currentUser);
+    getActiveStorage().setItem(USER_KEY, JSON.stringify(currentUser));
+    return currentUser;
+  };
 
   useEffect(() => {
     const syncUser = async () => {
@@ -27,12 +51,9 @@ export function AuthProvider({ children }) {
       }
 
       try {
-        const currentUser = await fetchCurrentUser();
-        setUser(currentUser);
-        localStorage.setItem("job_automation_user", JSON.stringify(currentUser));
+        await refreshUser();
       } catch (error) {
-        localStorage.removeItem("job_automation_token");
-        localStorage.removeItem("job_automation_user");
+        clearStoredSession();
         setToken(null);
         setUser(null);
       } finally {
@@ -43,28 +64,31 @@ export function AuthProvider({ children }) {
     syncUser();
   }, [token]);
 
-  const applySession = (response) => {
+  const applySession = (response, rememberMe = true) => {
+    clearStoredSession();
+    const storage = rememberMe ? localStorage : sessionStorage;
     setToken(response.token);
     setUser(response.user);
-    localStorage.setItem("job_automation_token", response.token);
-    localStorage.setItem("job_automation_user", JSON.stringify(response.user));
+    storage.setItem(TOKEN_KEY, response.token);
+    storage.setItem(USER_KEY, JSON.stringify(response.user));
   };
 
   const login = async (payload) => {
-    const response = await loginRequest(payload);
-    applySession(response);
+    const { remember_me = true, ...requestPayload } = payload;
+    const response = await loginRequest(requestPayload);
+    applySession(response, remember_me);
     return response;
   };
 
   const signup = async (payload) => {
-    const response = await signupRequest(payload);
-    applySession(response);
+    const { remember_me = true, ...requestPayload } = payload;
+    const response = await signupRequest(requestPayload);
+    applySession(response, remember_me);
     return response;
   };
 
   const logout = () => {
-    localStorage.removeItem("job_automation_token");
-    localStorage.removeItem("job_automation_user");
+    clearStoredSession();
     setToken(null);
     setUser(null);
   };
@@ -80,6 +104,7 @@ export function AuthProvider({ children }) {
         user,
         login,
         signup,
+        refreshUser,
         logout,
         isAuthenticated: Boolean(token)
       }}
@@ -96,4 +121,3 @@ export function useAuth() {
   }
   return context;
 }
-

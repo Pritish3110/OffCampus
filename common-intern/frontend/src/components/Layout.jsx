@@ -1,6 +1,7 @@
-import { BarChart3, BriefcaseBusiness, LayoutDashboard, LogOut, UserRound } from "lucide-react";
+import { BarChart3, BriefcaseBusiness, LayoutDashboard, LogOut, MoonStar, SunMedium, UserRound } from "lucide-react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthProvider";
+import { useTheme } from "../theme/ThemeProvider";
 
 const navItems = [
   { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -19,13 +20,14 @@ const titles = {
 export default function Layout({ children }) {
   const location = useLocation();
   const { user, logout } = useAuth();
+  const { isDarkMode, toggleTheme } = useTheme();
 
   return (
-    <div className="min-h-screen bg-[#0A0A0A] text-white">
-      <aside className="fixed inset-y-0 left-0 hidden w-64 flex-col border-r border-[#222222] bg-[#0A0A0A] px-5 py-6 md:flex">
-        <Link to="/dashboard" className="rounded-xl border border-[#222222] bg-[#111111] px-4 py-4">
-          <p className="text-xs uppercase tracking-[0.18em] text-white/45">LinkedIn Automation</p>
-          <h1 className="mt-2 text-lg font-semibold text-white">Job Tracker OS</h1>
+    <div className="app-shell min-h-screen">
+      <aside className="fixed inset-y-0 left-0 hidden w-64 flex-col border-r border-[color:var(--border)] bg-[color:var(--bg-elevated)] px-5 py-6 md:flex">
+        <Link to="/dashboard" className="surface-card px-4 py-4">
+          <p className="section-kicker">LinkedIn Automation</p>
+          <h1 className="mt-2 text-lg font-semibold">Job Tracker OS</h1>
         </Link>
 
         <nav className="mt-8 flex flex-1 flex-col gap-2">
@@ -34,10 +36,10 @@ export default function Layout({ children }) {
               key={to}
               to={to}
               className={({ isActive }) =>
-                `flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition ${
+                `theme-pill flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition ${
                   isActive
-                    ? "border border-white bg-white text-black"
-                    : "border border-transparent text-white/72 hover:border-[#222222] hover:bg-[#111111]"
+                    ? "is-active"
+                    : ""
                 }`
               }
             >
@@ -47,10 +49,10 @@ export default function Layout({ children }) {
           ))}
         </nav>
 
-        <div className="rounded-xl border border-[#222222] bg-[#111111] p-4">
-          <p className="text-xs uppercase tracking-[0.18em] text-white/45">Signed in</p>
-          <p className="mt-2 text-sm font-medium text-white">{user?.name}</p>
-          <p className="mt-1 text-xs text-white/50">{user?.email}</p>
+        <div className="surface-card p-4">
+          <p className="section-kicker">Signed in</p>
+          <p className="mt-2 text-sm font-medium">{user?.name}</p>
+          <p className="mt-1 text-xs muted-text">{user?.email}</p>
           <button type="button" onClick={logout} className="button-secondary mt-4 w-full">
             <LogOut size={16} />
             Logout
@@ -59,11 +61,11 @@ export default function Layout({ children }) {
       </aside>
 
       <div className="md:pl-64">
-        <header className="sticky top-0 z-40 border-b border-[#222222] bg-[#0A0A0A]/96 px-4 py-4 backdrop-blur md:px-8">
+        <header className="sticky top-0 z-40 border-b border-[color:var(--border)] bg-[color:var(--bg-overlay)] px-4 py-4 backdrop-blur md:px-8">
           <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
             <div>
-              <p className="text-xs uppercase tracking-[0.18em] text-white/45">Workspace</p>
-              <h2 className="mt-1 text-2xl font-semibold text-white">
+              <p className="section-kicker">Workspace</p>
+              <h2 className="page-title mt-1">
                 {titles[location.pathname] || "Automation"}
               </h2>
             </div>
@@ -74,10 +76,10 @@ export default function Layout({ children }) {
                   key={to}
                   to={to}
                   className={({ isActive }) =>
-                    `whitespace-nowrap rounded-xl border px-4 py-2 text-sm font-medium ${
+                    `theme-pill whitespace-nowrap rounded-xl px-4 py-2 text-sm font-medium ${
                       isActive
-                        ? "border-white bg-white text-black"
-                        : "border-[#222222] bg-[#111111] text-white/72"
+                        ? "is-active"
+                        : ""
                     }`
                   }
                 >
@@ -87,19 +89,30 @@ export default function Layout({ children }) {
             </div>
 
             <div className="hidden items-center gap-3 md:flex">
-              <div className="rounded-xl border border-[#222222] bg-[#111111] px-4 py-3">
-                <p className="text-xs uppercase tracking-[0.16em] text-white/40">Account</p>
-                <p className="mt-1 text-sm text-white">{user?.name}</p>
+              <button type="button" onClick={toggleTheme} className="button-secondary">
+                {isDarkMode ? <SunMedium size={16} /> : <MoonStar size={16} />}
+                {isDarkMode ? "Light mode" : "Dark mode"}
+              </button>
+              <div className="surface-card px-4 py-3">
+                <p className="section-kicker">Account</p>
+                <p className="mt-1 text-sm">{user?.name}</p>
               </div>
               <button type="button" onClick={logout} className="button-secondary">
                 <LogOut size={16} />
                 Logout
               </button>
             </div>
+
+            <div className="flex items-center gap-3 md:hidden">
+              <button type="button" onClick={toggleTheme} className="button-secondary">
+                {isDarkMode ? <SunMedium size={16} /> : <MoonStar size={16} />}
+                {isDarkMode ? "Light" : "Dark"}
+              </button>
+            </div>
           </div>
         </header>
 
-        <main className="px-4 py-6 md:px-8 md:py-8">{children}</main>
+        <main className="page-enter px-4 py-6 md:px-8 md:py-8">{children}</main>
       </div>
     </div>
   );

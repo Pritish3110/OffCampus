@@ -1,27 +1,56 @@
 import { useEffect, useState } from "react";
 import { Filter, RefreshCw } from "lucide-react";
-import { fetchJobs, queueApply, toggleBookmark } from "../api/client";
+import { fetchJobs, queueApply, queueScrape, toggleBookmark } from "../api/client";
 import JobCard from "../components/JobCard";
 import JobDetailsModal from "../components/JobDetailsModal";
 import LoadingSpinner from "../components/LoadingSpinner";
+import ManualApplyModal from "../components/ManualApplyModal";
+import PageSkeleton from "../components/PageSkeleton";
 import { useToast } from "../components/ToastProvider";
 
-const filters = ["All", "Applied", "Pending", "Skipped", "Failed", "Not Applied"];
+const statusFilters = [
+  "All",
+  "Applied",
+  "Pending",
+  "Manual Required",
+  "Manual Apply Required",
+  "In Review",
+  "Interview",
+  "Offer",
+  "Rejected",
+  "Skipped",
+  "Failed",
+  "Not Applied"
+];
+
+const categoryFilters = ["All Jobs", "Easy Apply Jobs", "Manual Apply Jobs"];
 
 export default function JobsPage() {
   const [jobs, setJobs] = useState([]);
   const [statusFilter, setStatusFilter] = useState("All");
+  const [categoryFilter, setCategoryFilter] = useState("All Jobs");
+  const [sortBy, setSortBy] = useState("relevance");
+  const [timeFilter, setTimeFilter] = useState("7d");
+  const [recommendedOnly, setRecommendedOnly] = useState(false);
+  const [minScore, setMinScore] = useState("all");
   const [search, setSearch] = useState("");
   const [bookmarkedOnly, setBookmarkedOnly] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [queueingScan, setQueueingScan] = useState(false);
   const [activeIds, setActiveIds] = useState([]);
   const [selectedJob, setSelectedJob] = useState(null);
+  const [manualJob, setManualJob] = useState(null);
   const { pushToast } = useToast();
 
   const loadJobs = async () => {
     setLoading(true);
     try {
-      const jobsResponse = await fetchJobs();
+      const jobsResponse = await fetchJobs({
+        sort_by: sortBy,
+        time_filter: timeFilter,
+        recommended_only: recommendedOnly || undefined,
+        min_score: minScore === "all" ? undefined : Number(minScore)
+      });
       setJobs(jobsResponse.items);
     } finally {
       setLoading(false);
@@ -32,56 +61,95 @@ export default function JobsPage() {
     loadJobs();
     const timer = window.setInterval(loadJobs, 12000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [sortBy, timeFilter, recommendedOnly, minScore]);
 
   const filteredJobs = jobs.filter((job) => {
     const statusMatch = statusFilter === "All" || job.status === statusFilter;
+    const categoryMatch =
+      categoryFilter === "All Jobs" ||
+      (categoryFilter === "Easy Apply Jobs" && job.category === "Easy Apply") ||
+      (categoryFilter === "Manual Apply Jobs" && job.category === "Manual Apply");
     const searchMatch =
       !search ||
       job.title.toLowerCase().includes(search.toLowerCase()) ||
       job.company.toLowerCase().includes(search.toLowerCase());
     const bookmarkMatch = !bookmarkedOnly || job.bookmarked;
-    return statusMatch && searchMatch && bookmarkMatch;
+    return statusMatch && categoryMatch && searchMatch && bookmarkMatch;
   });
 
   const handleApply = async (job) => {
+    if (job.category === "Manual Apply" || (job.feasibility || job.apply_mode) !== "easy_apply") {
+      setManualJob(job);
+      return;
+    }
+
     setActiveIds((current) => [...current, job.id]);
     try {
       const response = await queueApply(job.id);
-      pushToast(response.message || "Application submitted", "INFO");
+      pushToast(response.message || "Application queued.", "INFO");
       await loadJobs();
     } catch (error) {
-      pushToast(error.response?.data?.detail || "Unable to queue application", "ERROR");
+      pushToast(error.response?.data?.detail || "Unable to queue application.", "ERROR");
     } finally {
       setActiveIds((current) => current.filter((item) => item !== job.id));
+    }
+  };
+
+  const handleManualContinue = async () => {
+    if (!manualJob) {
+      return;
+    }
+
+    setActiveIds((current) => [...current, manualJob.id]);
+    try {
+      window.open(manualJob.link, "_blank", "noopener,noreferrer");
+      const response = await queueApply(manualJob.id);
+      pushToast(response.message || "Manual application required.", "INFO");
+      setManualJob(null);
+      await loadJobs();
+    } catch (error) {
+      pushToast(error.response?.data?.detail || "Unable to mark job for manual apply.", "ERROR");
+    } finally {
+      setActiveIds((current) => current.filter((item) => item !== manualJob.id));
     }
   };
 
   const handleBookmark = async (job) => {
     try {
       await toggleBookmark(job.id, !job.bookmarked);
-      pushToast(job.bookmarked ? "Bookmark removed" : "Job bookmarked", "INFO");
+      pushToast(job.bookmarked ? "Bookmark removed." : "Job bookmarked.", "INFO");
       await loadJobs();
     } catch (error) {
-      pushToast(error.response?.data?.detail || "Unable to update bookmark", "ERROR");
+      pushToast(error.response?.data?.detail || "Unable to update bookmark.", "ERROR");
     }
   };
 
   if (loading && jobs.length === 0) {
-    return (
-      <div className="surface-card flex items-center justify-center p-8">
-        <LoadingSpinner label="Loading jobs..." />
-      </div>
-    );
+    return <PageSkeleton cards={3} rows={4} />;
   }
 
+  const handleScanJobs = async () => {
+    setQueueingScan(true);
+    try {
+      const response = await queueScrape({});
+      pushToast(response.message || "Scraping started.", "INFO");
+    } catch (error) {
+      pushToast(error.response?.data?.detail || "Unable to start scraping.", "ERROR");
+    } finally {
+      setQueueingScan(false);
+    }
+  };
+
   return (
-    <div className="space-y-6">
+    <div className="page-shell">
       <section className="surface-card p-5">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
           <div>
-            <p className="text-xs uppercase tracking-[0.18em] text-white/45">Jobs</p>
-            <h1 className="mt-2 text-3xl font-semibold text-white">Scraped job board</h1>
+            <p className="section-kicker">Jobs</p>
+            <h1 className="page-title mt-2">Scraped job board</h1>
+            <p className="body-copy mt-2">
+              Filter by status or apply category, then automate Easy Apply jobs or continue manual workflows.
+            </p>
           </div>
 
           <button type="button" onClick={loadJobs} className="button-secondary">
@@ -90,7 +158,7 @@ export default function JobsPage() {
           </button>
         </div>
 
-        <div className="mt-5 grid gap-3 lg:grid-cols-[1fr_1fr_auto]">
+        <div className="mt-5 grid gap-3 xl:grid-cols-[1fr_1fr_auto]">
           <input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
@@ -99,32 +167,96 @@ export default function JobsPage() {
           />
 
           <div className="flex flex-wrap gap-2">
-            {filters.map((filter) => (
+            {categoryFilters.map((filter) => (
               <button
                 key={filter}
                 type="button"
-                onClick={() => setStatusFilter(filter)}
-                className={`rounded-xl border px-4 py-3 text-sm transition ${
-                  statusFilter === filter
-                    ? "border-white bg-white text-black"
-                    : "border-[#222222] bg-[#111111] text-white/70"
-                }`}
+                onClick={() => setCategoryFilter(filter)}
+                className={`theme-pill rounded-xl px-4 py-3 text-sm ${categoryFilter === filter ? "is-active" : ""}`}
               >
-                <Filter size={14} className="mr-2 inline" />
                 {filter}
               </button>
             ))}
           </div>
 
-          <label className="flex items-center gap-3 rounded-xl border border-[#222222] bg-[#111111] px-4 py-3 text-sm text-white/70">
-            <input
-              type="checkbox"
-              checked={bookmarkedOnly}
-              onChange={(event) => setBookmarkedOnly(event.target.checked)}
-              className="h-4 w-4 rounded border-[#333333] bg-[#0A0A0A]"
-            />
-            Bookmarked only
-          </label>
+          <div className="flex flex-col gap-3">
+            <label className="panel-muted flex items-center gap-3 rounded-xl px-4 py-3 text-sm">
+              <input
+                type="checkbox"
+                checked={bookmarkedOnly}
+                onChange={(event) => setBookmarkedOnly(event.target.checked)}
+                className="h-4 w-4 rounded border-[color:var(--border)]"
+              />
+              Bookmarked only
+            </label>
+            <label className="panel-muted flex items-center gap-3 rounded-xl px-4 py-3 text-sm">
+              <input
+                type="checkbox"
+                checked={recommendedOnly}
+                onChange={(event) => setRecommendedOnly(event.target.checked)}
+                className="h-4 w-4 rounded border-[color:var(--border)]"
+              />
+              Recommended only
+            </label>
+          </div>
+        </div>
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          {["recency", "relevance"].map((option) => (
+            <button
+              key={option}
+              type="button"
+              onClick={() => setSortBy(option)}
+              className={`theme-pill rounded-xl px-4 py-2 text-sm ${sortBy === option ? "is-active" : ""}`}
+            >
+              Sort: {option}
+            </button>
+          ))}
+        </div>
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          {["24h", "3d", "7d", "all"].map((option) => (
+            <button
+              key={option}
+              type="button"
+              onClick={() => setTimeFilter(option)}
+              className={`theme-pill rounded-xl px-4 py-2 text-sm ${timeFilter === option ? "is-active" : ""}`}
+            >
+              Time: {option}
+            </button>
+          ))}
+        </div>
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          {[
+            { label: "All scores", value: "all" },
+            { label: "0.4+", value: "0.4" },
+            { label: "0.6+", value: "0.6" },
+            { label: "0.8+", value: "0.8" }
+          ].map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              onClick={() => setMinScore(option.value)}
+              className={`theme-pill rounded-xl px-4 py-2 text-sm ${minScore === option.value ? "is-active" : ""}`}
+            >
+              Score: {option.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          {statusFilters.map((filter) => (
+            <button
+              key={filter}
+              type="button"
+              onClick={() => setStatusFilter(filter)}
+              className={`theme-pill rounded-xl px-4 py-2 text-sm ${statusFilter === filter ? "is-active" : ""}`}
+            >
+              <Filter size={14} className="mr-2 inline" />
+              {filter}
+            </button>
+          ))}
         </div>
       </section>
 
@@ -142,12 +274,21 @@ export default function JobsPage() {
       </section>
 
       {filteredJobs.length === 0 ? (
-        <div className="surface-card p-8 text-center text-sm text-white/50">
-          No jobs match your current filters.
+        <div className="empty-state p-8 text-sm">
+          <p>No jobs found. Try adjusting your search.</p>
+          <button type="button" onClick={handleScanJobs} disabled={queueingScan} className="button-primary">
+            {queueingScan ? <LoadingSpinner label="Starting scan..." /> : "Scan Jobs"}
+          </button>
         </div>
       ) : null}
 
       <JobDetailsModal job={selectedJob} onClose={() => setSelectedJob(null)} onApply={handleApply} />
+      <ManualApplyModal
+        job={manualJob}
+        busy={manualJob ? activeIds.includes(manualJob.id) : false}
+        onCancel={() => setManualJob(null)}
+        onContinue={handleManualContinue}
+      />
     </div>
   );
 }

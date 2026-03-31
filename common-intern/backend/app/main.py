@@ -16,6 +16,7 @@ app.add_middleware(
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ],
+    allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -36,4 +37,3 @@ def health() -> dict:
 app.include_router(auth.router)
 app.include_router(profile.router)
 app.include_router(jobs.router)
-
