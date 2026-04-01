@@ -1,184 +1,357 @@
 # Common Intern - Project Memory
 
-## Project Description
+## Project Snapshot
 
-A full-stack LinkedIn internship and job automation platform that streamlines job application workflows.
+`common-intern` is a FastAPI + React job automation platform centered on three connected workflows:
 
-**Tech Stack:**
-- **Frontend:** React + Vite + Tailwind CSS
-- **Backend:** FastAPI + SQLAlchemy + SQLite
-- **Automation:** Selenium + webdriver-manager
-- **Authentication:** JWT-based with encrypted credential storage
+- discover public jobs from multiple sources
+- rank and recommend them using resume intelligence
+- automate supported apply flows while tracking status safely
 
-**Core Features:**
-- User signup/login with secure password hashing
-- Encrypted LinkedIn credential storage
-- Comprehensive user profiles (phone, resume, skills, experience, education, search preferences)
-- Background LinkedIn job scraping with headless Selenium
-- Job export functionality (JSON + TXT)
-- Dashboard with filtering, bookmarking, job detail modals, and logs
-- Easy Apply automation queue system
-- Pending question handoff (backend → frontend interaction)
-- Application tracking with timeline charts and retry workflows
+The current codebase is not Flask-based. Older prompt examples and historical notes may mention Flask, but the implementation in this repository is FastAPI.
 
-## Project Structure
+## Tech Stack
 
+- Frontend: React, Vite, React Router, Recharts, shared CSS theme system
+- Backend: FastAPI, SQLAlchemy, SQLite
+- Automation: Selenium, webdriver-manager, Chrome/Chromium
+- Scraping: `requests`, public guest-accessible pages only
+- Resume parsing: `pypdf` with `pdftotext` fallback, plus TXT support
+- Auth: token session flow with encrypted secret storage
+
+## Current Product Behavior
+
+### 1. Authentication
+
+- `POST /signup` creates the user, encrypts LinkedIn credentials, and creates a default profile
+- `POST /login` returns the session token
+- `GET /me` returns the current user summary
+- The frontend auth pages were upgraded with:
+  - split layout
+  - floating labels
+  - remember me
+  - password visibility toggle
+  - inline validation
+
+### 2. Profile And Resume
+
+Profile routes:
+
+- `GET /profile`
+- `PUT /profile`
+- `POST /profile/resume`
+
+Stored profile data includes:
+
+- personal info
+- phone number
+- education
+- experience
+- skills
+- preferred title/location
+- LinkedIn credentials
+- email scan settings
+- uploaded resume path
+- resume analysis metadata
+
+Resume analysis stores:
+
+- `resume_top_skills_json`
+- `resume_top_roles_json`
+- `resume_keyword_frequency_json`
+- `suggested_search_query`
+- `resume_last_analyzed_at`
+
+### 3. Public Multi-Source Scraping
+
+Primary implementation: `backend/app/services/public_scraper.py`
+
+Integrated sources:
+
+- LinkedIn guest jobs API HTML feed
+- We Work Remotely RSS
+- RemoteOK public HTML
+- Arbeitnow JSON API
+- Indeed public listings where accessible
+- Glassdoor public listings where accessible
+
+Important behavior:
+
+- request timeout is `10s`
+- retry count is `3`
+- randomized delay is `0.5s-1.5s`
+- source failures are logged and do not stop the overall scrape
+- deduplication is global across all sources
+- link normalization removes query params and fragments and lowercases the URL
+- only recent jobs are kept, based on `JOB_RECENCY_DAYS` and defaulting to `7`
+
+Search fallback modes:
+
+1. `strict`
+2. `no_location`
+3. `broad`
+
+Important logic change:
+
+- `_fit()` is intentionally relaxed and effectively always allows items through
+- scraping now returns a broad dataset first
+- resume analysis no longer narrows the scrape itself
+- filtering and ranking happen after scraping
+
+### 4. Time Filtering
+
+Supported time filters:
+
+- `24h`
+- `3d`
+- `7d`
+- `all`
+
+These are available through:
+
+- `GET /jobs/discover`
+- `GET /jobs/dashboard`
+
+### 5. Resume Scoring And Recommendations
+
+Primary implementation: `backend/app/services/resume_analysis.py`
+
+Current scoring model:
+
+- job text considered: title + company
+- skill hit weight: `2`
+- role hit weight: `3`
+- `match_percentage = min((skill_hits * 2 + role_hits * 3) * 10, 100)`
+- `relevance_score = match_percentage / 100`
+
+Recommendation behavior:
+
+- all scraped jobs are stored
+- jobs are sorted with recommended matches first
+- recommendations are rebuilt on each scrape
+- recommendation threshold defaults to `0.4`
+- this means jobs need `match_percentage > 40` to enter the recommendation set
+
+### 6. Stored Job Shape
+
+Important job fields now include:
+
+- `title`
+- `company`
+- `location`
+- `link`
+- `source`
+- `platform`
+- `posted_at`
+- `posted_ts`
+- `posted_label`
+- `category`
+- `status`
+- `relevance_score`
+- `match_percentage`
+- `apply_mode`
+- `feasibility`
+- `manual_reason`
+
+Database consistency:
+
+- jobs use `UniqueConstraint("user_id", "link")`
+- recommendations use `UniqueConstraint("user_id", "job_id")`
+- `upsert_jobs()` updates existing rows instead of inserting duplicates
+
+### 7. Apply Classification And Automation
+
+Primary implementation: `backend/app/services/automation.py`
+
+Initial feasibility is link-based:
+
+- LinkedIn `/jobs/view/...` -> `easy_apply`
+- Greenhouse / Lever / SmartRecruiters -> `simple_form`
+- Workday / Taleo / iCIMS -> `manual`
+- everything else -> `simple_form`
+
+Selenium then verifies reality on the job page before final action.
+
+Safety rules:
+
+- do not mark `Applied` unless submit completes
+- stop automation if login page is detected
+- stop automation if captcha / checkpoint / challenge is detected
+- stop automation if no supported submit path exists
+- fallback status becomes `Manual Required`
+- manual reason is stored on the job/application record
+
+Apply routes:
+
+- `POST /apply`
+  - existing queue-based flow
+  - returns manual guidance immediately for non-LinkedIn/manual jobs
+- `POST /auto-apply`
+  - queues automation for Easy Apply candidates
+  - returns `Manual Required` with `redirect_url` for unsupported/manual jobs
+
+Pending-question flow:
+
+- additional questions are stored in `application_questions`
+- frontend can submit answers through `POST /applications/{application_id}/respond`
+- backend resumes the application through `run_resume_apply_task`
+
+### 8. Background Task Model
+
+Scrape, apply, retry, and email scan work are launched with daemon threads from `backend/app/routers/jobs.py`.
+
+This preserves the API contract:
+
+- the API returns quickly
+- long-running automation does not block the request thread
+- task progress is visible through `/status` and `/logs`
+
+### 9. Email-Based Status Tracking
+
+Primary implementation: `backend/app/services/email_scanner.py`
+
+Current rules:
+
+- IMAP host defaults to Gmail
+- only recent inbox messages are scanned
+- accepted senders must be:
+  - `linkedin.com`
+  - or a matched company domain for an already-known job
+- regex-driven status detection updates:
+  - `Applied`
+  - `In Review`
+  - `Interview`
+  - `Rejected`
+  - `Offer`
+
+### 10. Frontend UX State
+
+Protected app pages:
+
+- `/dashboard`
+- `/jobs`
+- `/tracking`
+- `/profile`
+
+Current frontend capabilities:
+
+- dark/light mode with `localStorage` persistence
+- toast notifications
+- skeleton loading states
+- scroll restoration on route changes
+- job filters for category, status, score, search, and time range
+- recommendation-first ordering by default
+- manual-apply modal and auto-apply flow
+- tracking page table plus charts
+- profile page for resume upload, resume insights, and email-scan settings
+
+## API Surface Summary
+
+### Core Auth/Profile
+
+- `POST /signup`
+- `POST /login`
+- `GET /me`
+- `GET /profile`
+- `PUT /profile`
+- `POST /profile/resume`
+
+### Scrape, Jobs, And Export
+
+- `POST /scrape`
+- `GET /jobs`
+- `GET /jobs/dashboard`
+- `GET /jobs/discover`
+- `GET /jobs/recommendations`
+- `GET /jobs/export`
+- `GET /jobs/export/preview`
+- `GET /jobs/{job_id}`
+- `POST /jobs/{job_id}/bookmark`
+
+### Apply, Tracking, And Monitoring
+
+- `POST /apply`
+- `POST /auto-apply`
+- `POST /email/scan`
+- `POST /applications/{application_id}/respond`
+- `POST /applications/{application_id}/retry`
+- `GET /status`
+- `GET /analytics/timeline`
+- `GET /logs`
+- `GET /health`
+
+## Standalone Scripts
+
+### `get_links.py`
+
+- public multi-source scrape first
+- saves `job_links.txt` and `job_links.json`
+- falls back to older LinkedIn browser scraping if public scraping fails
+- keeps backward-compatible `getURLs()` behavior
+
+### `apply.py`
+
+- helper script for opening Easy Apply flows from LinkedIn browser results
+- not the main production apply path
+- main automation logic lives in `backend/app/services/automation.py`
+
+## Persistence And Outputs
+
+- database: `backend/storage/app.db`
+- uploads: `backend/storage/uploads/`
+- exports:
+  - `job_links.txt`
+  - `job_links.json`
+
+Text export format:
+
+```text
+Job Title | Company | Category | Link
 ```
-backend/          - FastAPI application (models, routers, services, database)
-frontend/         - React + Vite frontend (components, pages, auth, utils)
-apply.py          - Standalone job application automation script
-get_links.py      - LinkedIn job scraping script
-job_links.json    - Scraped job data (JSON format)
-job_links.txt     - Scraped job data (text format)
-```
 
-## Steps Taken & Status
+## Important Implementation Notes
 
-### Session 1: Initial Context & Issue Diagnosis
-- [✓] Created memory.md and added to .gitignore
-- [✓] Reviewed entire project structure and codebase
-- [✓] Identified scraping failure root cause: **ChromeDriver crash** (stack trace indicates webdriver process failure)
-- [✓] Root causes identified:
-  1. Chrome/Chromium browser likely not installed
-  2. Missing system dependencies (libnss3, libxss1, libgconf-2-4, etc.)
-  3. Possible ChromeDriver version mismatch
-  4. Insufficient shared memory configuration
+- public scraping is intentionally limited to guest-accessible pages
+- LinkedIn login is reserved for automation, not for the multi-source public scraper
+- scraping breadth is now favored over strict matching
+- recommendation quality depends on resume content and current source coverage
+- stale jobs are replaced conservatively:
+  - removable jobs are refreshed
+  - bookmarked and in-progress/high-value tracked jobs are preserved
 
-### Session 2: Comprehensive Scraping Fixes
+## Known Caveats
 
-**Code Enhancements:**
-
-1. **backend/app/services/automation.py** - Enhanced ChromeDriver building
-   - Added 25+ Chrome stability flags (--window-size, --disable-gpu, etc.)
-   - Improved crash prevention with memory management options
-   - Better headless mode configuration (--headless=new)
-   - User agent spoofing to avoid detection
-   - Error logging at initialization with path reporting
-
-2. **backend/app/services/automation.py** - Better error handling
-   - Specific exception handling (WebDriver, Timeout, Runtime)
-   - Detailed logging with task progress checkpoints
-   - Stack trace capture for debugging
-   - Enum message formatting for each error type
-   - Imports added: WebDriverException
-
-3. **get_links.py** - Standalone script improvements
-   - Added [DRIVER], [SCRAPE], [ERROR] prefixes for clarity
-   - ChromeDriver initialization error messages
-   - Better exception handling with actionable guidance
-   - Main function with troubleshooting steps
-   - WebDriverException imported for proper handling
-
-**Diagnostic & Documentation:**
-
-4. **diagnose_scraping.py** - Created complete diagnostic tool
-   - Checks all dependencies (Python, Selenium, webdriver-manager)
-   - Verifies Chrome/Chromium installation and version
-   - Lists system libraries with install commands
-   - Live Selenium connectivity test
-   - Provides next steps for missing components
-
-5. **SCRAPING_SETUP.md** - Created comprehensive setup guide
-   - Chrome/Chromium installation (Ubuntu/Debian)
-   - Full system library installation commands
-   - Environment variable configuration steps
-   - Verification procedures
-   - Detailed troubleshooting section
-   - Performance and timeout notes
-
-6. **SCRAPING_FIXES.md** - Created summary document
-   - Problem identification
-   - Root cause analysis
-   - Detailed solutions implemented
-   - File-by-file changes listed
-   - Step-by-step usage guide
-
-## Current Status
-
-### ✓ Code Issues Fixed
-- Error handling distinguishes between WebDriver crashes, timeouts, and runtime errors
-- Scraping code logs all major steps for better debugging
-- **UPDATED: Now uses Firefox instead of Chrome!** (user is using Firefox)
-- Both backend and standalone scripts have comprehensive error messages
-- GeckoDriver replaces ChromeDriver, supports Firefox WebDriver
-
-### ✓ Tools Created
-- **diagnose_scraping.py** - Identifies exactly what's missing on the system
-- **SCRAPING_SETUP.md** - Step-by-step setup instructions
-- **SCRAPING_FIXES.md** - Complete documentation of all changes
-
-### ⚠ Environmental Prerequisites (User Must Install)
-- **Firefox browser** - Must be installed (webdriver setup uses GeckoDriver)
-- **System libraries** - Firefox requirements (not as much as Chrome)
-- **Backend .env file** - User needs to create and configure
-
-### Next Steps for User
-1. Ensure Firefox is installed: `firefox --version`
-2. If not: `sudo apt-get install firefox`
-3. No need to install Chrome anymore!
-4. Start backend and frontend
-5. Test scraping through dashboard
-
-## Files Changed/Created
-**Modified:**
-- `backend/app/services/automation.py` - Enhanced ChromeDriver and error handling
-- `get_links.py` - Better logging and error messages
-
-**Created:**
-- `memory.md` - Project context (this file)
-- `diagnose_scraping.py` - System diagnostics tool
-- `SCRAPING_SETUP.md` - Setup and troubleshooting guide
-- `SCRAPING_FIXES.md` - Summary of all fixes
-
-## Important Notes
-
-- Chrome/Chromium is **required** - code cannot run without it
-- webdriver-manager auto-downloads correct ChromeDriver version
-- All local development files (.env, node_modules, __pycache__) are gitignored
-- memory.md is excluded from git (session-specific notes)
-- Retry logic exists (3 attempts by default) for transient failures
-- Task timeout: 210 seconds (configurable via SELENIUM_TASK_TIMEOUT_SECONDS)
+- live source-by-source scraping validation was not possible in the sandbox because outbound network access is restricted
+- Selenium apply automation still depends on a working local Chrome/Chromium environment
+- source HTML can change and may require future scraper maintenance
+- PDF parsing is strongest when `pypdf` is installed; `pdftotext` acts as the fallback path
 
 ## Quick Commands
 
-**Diagnose issues:**
+Backend:
+
 ```bash
-cd common-intern && source backend/venv/bin/activate && python diagnose_scraping.py
+cd common-intern/backend
+source venv/bin/activate
+uvicorn app.main:app --reload
 ```
 
-**Install Chrome (Ubuntu/Debian):**
+Frontend:
+
 ```bash
-sudo apt-get install chromium-browser
+cd common-intern/frontend
+npm run dev
 ```
 
-**Configure env:**
+Python compile check:
+
 ```bash
-cd backend && cp .env.example .env
-# Then edit .env file with your values
+python3 -m compileall common-intern/backend/app common-intern/get_links.py common-intern/apply.py
 ```
 
-**Start development:**
+Frontend production build:
+
 ```bash
-# Terminal 1
-cd backend && source venv/bin/activate && uvicorn app.main:app --reload
-
-# Terminal 2
-cd frontend && npm run dev
+cd common-intern/frontend
+npm run build
 ```
-
-**View scraping logs:**
-- Backend logs show [SCRAPE] prefixed messages during job scraping
-- Set `LINKEDIN_HEADLESS=false` to watch browser in real-time
-
-## Debugging Tips
-- Check backend logs for [SCRAPE] prefixed messages
-- Use diagnose_scraping.py to identify environment issues
-- Set LINKEDIN_HEADLESS=false to see browser during scraping
-- Review SCRAPING_FIXES.md for what changed and why
-
-## Complete Documentation
-- **WORK_COMPLETED.md** - Full summary of all changes (START HERE)
-- **QUICK_FIX.md** - 3-step quick fix
-- **SCRAPING_SETUP.md** - Detailed setup guide
-- **SCRAPING_FIXES.md** - Technical changes documentation
-- **memory.md** - This file (project context)

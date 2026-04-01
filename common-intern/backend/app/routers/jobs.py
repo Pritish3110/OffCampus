@@ -83,6 +83,7 @@ def list_jobs(
 def list_dashboard_jobs(
     status_filter: str | None = Query(default=None, alias="status"),
     category_filter: str | None = Query(default=None, alias="category"),
+    platform_filter: str | None = Query(default=None, alias="platform"),
     bookmarked: bool | None = None,
     search: str | None = None,
     min_score: float | None = None,
@@ -98,6 +99,8 @@ def list_dashboard_jobs(
         query = query.filter(Job.status == status_filter)
     if category_filter:
         query = query.filter(Job.category == category_filter)
+    if platform_filter:
+        query = query.filter(Job.platform == platform_filter)
     if bookmarked is not None:
         query = query.filter(Job.bookmarked == bookmarked)
     if search:

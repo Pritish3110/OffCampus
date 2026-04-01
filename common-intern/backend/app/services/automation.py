@@ -1,6 +1,7 @@
 import json
 import random
 import time
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote_plus
@@ -410,6 +411,45 @@ def save_recommendations(db, user_id: int, stored_jobs: list[Job], recommended_j
     db.commit()
 
 
+def _count_jobs_by_source(job_items: list[dict], field: str = "source") -> Counter:
+    counts: Counter = Counter()
+    for item in job_items:
+        label = item.get(field) or item.get("platform") or "Unknown"
+        counts[label] += 1
+    return counts
+
+
+def _merge_scraped_jobs(primary_jobs: list[dict], supplemental_jobs: list[dict]) -> list[dict]:
+    merged_by_link: dict[str, dict] = {
+        item["link"]: item
+        for item in primary_jobs
+        if item.get("link")
+    }
+
+    for item in supplemental_jobs:
+        link = item.get("link")
+        if not link:
+            continue
+
+        existing = merged_by_link.get(link)
+        if existing is None:
+            merged_by_link[link] = item
+            continue
+
+        merged_by_link[link] = {
+            **existing,
+            **item,
+            "source": item.get("source") or existing.get("source"),
+            "platform": item.get("platform") or existing.get("platform"),
+        }
+
+    return sorted(
+        merged_by_link.values(),
+        key=lambda item: (item.get("posted_ts") or 0, item.get("match_percentage") or 0),
+        reverse=True,
+    )
+
+
 def _get_profile_value(profile: UserProfile | None, attribute: str, fallback: str = "") -> str:
     if profile is None:
         return fallback
@@ -734,6 +774,8 @@ def run_scrape_task(user_id: int, task_id: int, title_override: str | None = Non
         public_results = scrape_public_jobs(search_query, fallback_location)
         scraped_jobs = public_results["jobs"]
         source_errors = public_results.get("source_errors", [])
+        source_modes = public_results.get("source_modes", {})
+        public_source_counts = _count_jobs_by_source(scraped_jobs)
 
         record_log(
             db,
@@ -756,6 +798,14 @@ def run_scrape_task(user_id: int, task_id: int, title_override: str | None = Non
             level="INFO",
             task_id=task_id,
         )
+        for source_name in sorted(source_modes):
+            record_log(
+                db,
+                user_id,
+                f"Public source result [{source_name}]: {public_source_counts.get(source_name, 0)} jobs via {source_modes[source_name]} mode.",
+                level="INFO",
+                task_id=task_id,
+            )
         for error in source_errors:
             record_log(
                 db,
@@ -764,6 +814,57 @@ def run_scrape_task(user_id: int, task_id: int, title_override: str | None = Non
                 level="INFO",
                 task_id=task_id,
             )
+
+        public_linkedin_count = sum(1 for item in scraped_jobs if (item.get("platform") or "") == "LinkedIn")
+        public_easy_apply_count = sum(1 for item in scraped_jobs if item.get("apply_mode") == "easy_apply")
+        if public_linkedin_count == 0 or public_easy_apply_count == 0:
+            record_log(
+                db,
+                user_id,
+                "Public scrape did not surface enough LinkedIn Easy Apply listings; attempting authenticated LinkedIn supplement.",
+                level="INFO",
+                task_id=task_id,
+            )
+            try:
+                authenticated_jobs = _scrape_linkedin_authenticated_jobs(
+                    user,
+                    title_override=title_override,
+                    location_override=location_override,
+                )
+            except Exception as error:  # noqa: BLE001
+                record_log(
+                    db,
+                    user_id,
+                    f"LinkedIn supplement warning: {error}",
+                    level="INFO",
+                    task_id=task_id,
+                )
+            else:
+                if authenticated_jobs:
+                    scraped_jobs = _merge_scraped_jobs(scraped_jobs, authenticated_jobs)
+                    auth_easy_apply_count = sum(
+                        1
+                        for item in authenticated_jobs
+                        if item.get("apply_mode") == "easy_apply"
+                    )
+                    record_log(
+                        db,
+                        user_id,
+                        (
+                            f"Authenticated LinkedIn supplement added {len(authenticated_jobs)} jobs, "
+                            f"including {auth_easy_apply_count} Easy Apply listings."
+                        ),
+                        level="INFO",
+                        task_id=task_id,
+                    )
+                else:
+                    record_log(
+                        db,
+                        user_id,
+                        "Authenticated LinkedIn supplement completed but returned no jobs.",
+                        level="INFO",
+                        task_id=task_id,
+                    )
 
         scored_jobs, recommended_jobs = build_recommendations(scraped_jobs, resume_analysis)
         replace_stale_jobs(db, user.id, {item["link"] for item in scored_jobs})

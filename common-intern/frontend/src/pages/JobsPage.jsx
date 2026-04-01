@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Filter, RefreshCw } from "lucide-react";
 import { fetchJobs, queueApply, queueScrape, toggleBookmark } from "../api/client";
 import JobCard from "../components/JobCard";
@@ -24,12 +24,18 @@ const statusFilters = [
 ];
 
 const categoryFilters = ["All Jobs", "Easy Apply Jobs", "Manual Apply Jobs"];
+const knownPlatforms = ["LinkedIn", "Wellfound", "WeWorkRemotely", "RemoteOK", "Arbeitnow", "Indeed", "Glassdoor", "Other"];
+const sortOptions = [
+  { value: "recency", label: "Newest first" },
+  { value: "relevance", label: "Best match" }
+];
 
 export default function JobsPage() {
   const [jobs, setJobs] = useState([]);
   const [statusFilter, setStatusFilter] = useState("All");
   const [categoryFilter, setCategoryFilter] = useState("All Jobs");
-  const [sortBy, setSortBy] = useState("relevance");
+  const [platformFilter, setPlatformFilter] = useState("all");
+  const [sortBy, setSortBy] = useState("recency");
   const [timeFilter, setTimeFilter] = useState("7d");
   const [recommendedOnly, setRecommendedOnly] = useState(false);
   const [minScore, setMinScore] = useState("all");
@@ -63,8 +69,27 @@ export default function JobsPage() {
     return () => window.clearInterval(timer);
   }, [sortBy, timeFilter, recommendedOnly, minScore]);
 
+  const platformCounts = useMemo(() => {
+    return jobs.reduce((counts, job) => {
+      const label = job.platform || job.source || "Unknown";
+      counts[label] = (counts[label] || 0) + 1;
+      return counts;
+    }, {});
+  }, [jobs]);
+
+  const platformOptions = useMemo(() => {
+    const presentPlatforms = Object.keys(platformCounts);
+    const orderedKnownPlatforms = knownPlatforms.filter((platform) => presentPlatforms.includes(platform));
+    const extraPlatforms = presentPlatforms
+      .filter((platform) => !knownPlatforms.includes(platform))
+      .sort((left, right) => left.localeCompare(right));
+    return [...orderedKnownPlatforms, ...extraPlatforms];
+  }, [platformCounts]);
+
   const filteredJobs = jobs.filter((job) => {
     const statusMatch = statusFilter === "All" || job.status === statusFilter;
+    const platformLabel = job.platform || job.source || "Unknown";
+    const platformMatch = platformFilter === "all" || platformLabel === platformFilter;
     const categoryMatch =
       categoryFilter === "All Jobs" ||
       (categoryFilter === "Easy Apply Jobs" && job.category === "Easy Apply") ||
@@ -74,7 +99,7 @@ export default function JobsPage() {
       job.title.toLowerCase().includes(search.toLowerCase()) ||
       job.company.toLowerCase().includes(search.toLowerCase());
     const bookmarkMatch = !bookmarkedOnly || job.bookmarked;
-    return statusMatch && categoryMatch && searchMatch && bookmarkMatch;
+    return statusMatch && platformMatch && categoryMatch && searchMatch && bookmarkMatch;
   });
 
   const handleApply = async (job) => {
@@ -201,15 +226,38 @@ export default function JobsPage() {
           </div>
         </div>
 
-        <div className="mt-4 flex flex-wrap gap-2">
-          {["recency", "relevance"].map((option) => (
-            <button
-              key={option}
-              type="button"
-              onClick={() => setSortBy(option)}
-              className={`theme-pill rounded-xl px-4 py-2 text-sm ${sortBy === option ? "is-active" : ""}`}
+        <div className="mt-4 grid gap-3 md:grid-cols-[minmax(0,280px)_1fr]">
+          <label className="block">
+            <span className="mb-2 block text-sm font-medium">Site source</span>
+            <select
+              value={platformFilter}
+              onChange={(event) => setPlatformFilter(event.target.value)}
+              className="input-shell"
             >
-              Sort: {option}
+              <option value="all">All sites ({jobs.length})</option>
+              {platformOptions.map((platform) => (
+                <option key={platform} value={platform}>
+                  {platform} ({platformCounts[platform] || 0})
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="panel-muted flex items-center rounded-xl px-4 py-3 text-sm muted-text">
+            {platformFilter === "all"
+              ? "Showing jobs from every available source in this scrape."
+              : `Filtering current results to ${platformFilter} jobs only.`}
+          </div>
+        </div>
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          {sortOptions.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              onClick={() => setSortBy(option.value)}
+              className={`theme-pill rounded-xl px-4 py-2 text-sm ${sortBy === option.value ? "is-active" : ""}`}
+            >
+              {option.label}
             </button>
           ))}
         </div>

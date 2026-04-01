@@ -180,6 +180,17 @@ def _upsert_application(db, user_id: int, job: Job, new_status: str) -> None:
     db.add(application)
 
 
+def _friendly_imap_login_error(error: Exception) -> str:
+    message = str(error)
+    normalized = message.lower()
+
+    if "application-specific password required" in normalized or "app password" in normalized:
+        return "Gmail requires an App Password for IMAP. Save a Gmail App Password in your profile instead of your normal Gmail password."
+    if "authentication failed" in normalized or "invalid credentials" in normalized:
+        return "IMAP login failed. Double-check the email address and App Password saved in your profile."
+    return f"IMAP login failed: {message}"
+
+
 def scan_email_updates(db, user: User) -> dict:
     profile = user.profile
     if profile is None or not profile.email_scan_enabled:
@@ -192,7 +203,10 @@ def scan_email_updates(db, user: User) -> dict:
     scanned_messages = 0
 
     try:
-        mailbox.login(profile.email_scan_address, decrypt_secret(profile.email_scan_password_encrypted))
+        try:
+            mailbox.login(profile.email_scan_address, decrypt_secret(profile.email_scan_password_encrypted))
+        except imaplib.IMAP4.error as error:
+            raise RuntimeError(_friendly_imap_login_error(error)) from error
         mailbox.select("INBOX")
         status, payload = mailbox.search(None, "ALL")
         if status != "OK":
