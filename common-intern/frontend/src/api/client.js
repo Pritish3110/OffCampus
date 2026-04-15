@@ -39,7 +39,9 @@ export const queueApply = async (jobId) => (await api.post("/apply", { job_id: j
 export const queueEmailScan = async () => (await api.post("/email/scan")).data;
 export const fetchStatus = async () => (await api.get("/status")).data;
 export const fetchTimeline = async () => (await api.get("/analytics/timeline")).data;
-export const fetchLogs = async () => (await api.get("/logs")).data;
+export const fetchLogs = async (params = {}) => (await api.get("/logs", { params })).data;
+export const clearLogs = async () => (await api.post("/logs/clear")).data;
+export const clearWorkerLogs = async () => (await api.post("/worker/logs/clear")).data;
 export const fetchExportPreview = async () => (await api.get("/jobs/export/preview")).data;
 export const submitPendingAnswers = async (applicationId, answers) =>
   (await api.post(`/applications/${applicationId}/respond`, { answers })).data;

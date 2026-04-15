@@ -2,11 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { Download, MailSearch, RefreshCw, SearchCheck } from "lucide-react";
 import { Link } from "react-router-dom";
 import {
+  clearLogs,
+  clearWorkerLogs,
   fetchExportPreview,
   fetchJobs,
   fetchLogs,
   fetchProfile,
   fetchStatus,
+  queueApply,
   queueEmailScan,
   queueScrape,
   updateProfile
@@ -14,6 +17,7 @@ import {
 import CategoryBadge from "../components/CategoryBadge";
 import LoadingSpinner from "../components/LoadingSpinner";
 import LogPanel from "../components/LogPanel";
+import ManualApplyModal from "../components/ManualApplyModal";
 import PageSkeleton from "../components/PageSkeleton";
 import PendingQuestionsPanel from "../components/PendingQuestionsPanel";
 import StatusBadge from "../components/StatusBadge";
@@ -35,12 +39,19 @@ function MetricCard({ label, value, hint }) {
   );
 }
 
-function TaskList({ tasks }) {
+function TaskList({ tasks, onClear, clearing = false }) {
   return (
     <section className="surface-card p-5">
-      <p className="section-kicker">Background Tasks</p>
-      <h2 className="section-title mt-2">Worker activity</h2>
-      <div className="mt-4 space-y-3">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="section-kicker">Background Tasks</p>
+          <h2 className="section-title mt-2">Worker activity</h2>
+        </div>
+        <button type="button" onClick={onClear} disabled={clearing || tasks.length === 0} className="button-secondary">
+          {clearing ? "Clearing..." : "Clear Logs"}
+        </button>
+      </div>
+      <div className="mt-4 max-h-[320px] space-y-3 overflow-y-auto scroll-smooth pr-1">
         {tasks.length === 0 ? (
           <div className="empty-state px-4 py-6 text-sm">No tasks have run yet.</div>
         ) : (
@@ -174,11 +185,34 @@ function JobPreview({ jobs, activeTab }) {
   );
 }
 
-function RecommendationPreview({ jobs, profile }) {
-  const topMatches = [...jobs]
-    .filter((job) => (job.relevance_score || 0) >= 0.4)
-    .sort((left, right) => (right.relevance_score || 0) - (left.relevance_score || 0))
-    .slice(0, 5);
+function getMatchScore(job) {
+  if (job.match_percentage != null) {
+    return job.match_percentage;
+  }
+  if (job.relevance_score != null) {
+    return Math.round(job.relevance_score * 100);
+  }
+  return null;
+}
+
+function requiresManualFlow(job) {
+  const feasibility = job.feasibility || job.apply_mode || "manual";
+  return job.category === "Manual Apply" || feasibility !== "easy_apply";
+}
+
+function RecommendationPreview({ jobs, profile, onApply, busyId }) {
+  const hasResume = Boolean(profile?.resume_path);
+  const rankedMatches = [...jobs]
+    .filter((job) => getMatchScore(job) != null)
+    .sort((left, right) => {
+      const scoreDelta = (getMatchScore(right) || 0) - (getMatchScore(left) || 0);
+      if (scoreDelta !== 0) {
+        return scoreDelta;
+      }
+      return (right.posted_ts || 0) - (left.posted_ts || 0);
+    });
+  const bestMatch = hasResume ? rankedMatches[0] : null;
+  const supportingMatches = hasResume ? rankedMatches.slice(1, 5) : [];
 
   return (
     <section className="surface-card p-5">
@@ -192,29 +226,77 @@ function RecommendationPreview({ jobs, profile }) {
               : "Upload a resume and run a scrape to generate stronger recommendations."}
           </p>
         </div>
-        <span className="tag-pill">{topMatches.length} matches</span>
+        <span className="tag-pill">{bestMatch ? `${rankedMatches.length} scored` : "0 scored"}</span>
       </div>
 
-      {topMatches.length === 0 ? (
+      {!bestMatch ? (
         <div className="empty-state mt-5 px-4 py-8 text-sm">
-          <p>No recommendations yet. Run a scan after uploading your resume.</p>
+          <p>
+            {hasResume
+              ? "No scored matches are available yet. Run a fresh scrape to rank your latest jobs against the uploaded resume."
+              : "No recommendations yet. Upload a resume and run a scan to generate resume-based matches."}
+          </p>
         </div>
       ) : (
-        <div className="mt-5 grid gap-3">
-          {topMatches.map((job) => (
-            <div key={job.id} className="panel-muted flex flex-col gap-3 rounded-xl p-4 md:flex-row md:items-center md:justify-between">
+        <div className="mt-5 space-y-4">
+          <div className="rounded-2xl border border-emerald-500/25 bg-[color:var(--panel-strong)] p-5 shadow-sm">
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
               <div>
-                <p className="text-sm font-semibold">{job.title}</p>
-                <p className="mt-1 text-sm muted-text">{job.company}</p>
-                <p className="mt-2 text-sm muted-text">{[job.location, job.posted_label].filter(Boolean).join(" • ")}</p>
+                <p className="section-kicker">Best Match From Scraped Jobs</p>
+                <h3 className="section-title mt-2">{bestMatch.title}</h3>
+                <p className="mt-1 text-sm muted-text">{bestMatch.company}</p>
+                <p className="mt-2 text-sm muted-text">
+                  {[bestMatch.location, bestMatch.platform, bestMatch.posted_label].filter(Boolean).join(" • ")}
+                </p>
+                {bestMatch.manual_reason ? (
+                  <p className="body-copy mt-3 max-w-2xl">{bestMatch.manual_reason}</p>
+                ) : (
+                  <p className="body-copy mt-3 max-w-2xl">
+                    This is currently the strongest resume-to-job match from your scraped results.
+                  </p>
+                )}
               </div>
-              <div className="flex flex-wrap gap-2 md:justify-end">
-                <span className="tag-pill">{Math.round((job.relevance_score || 0) * 100)}% match</span>
-                <CategoryBadge category={job.category} />
-                <StatusBadge status={job.status} />
+              <div className="flex flex-col gap-3 lg:items-end">
+                <div className="flex flex-wrap gap-2 lg:justify-end">
+                  <span className="tag-pill">{getMatchScore(bestMatch)}% match</span>
+                  <CategoryBadge category={bestMatch.category} />
+                  <StatusBadge status={bestMatch.status} />
+                </div>
+                <div className="flex flex-wrap gap-2 lg:justify-end">
+                  <button
+                    type="button"
+                    onClick={() => onApply(bestMatch)}
+                    disabled={busyId === bestMatch.id}
+                    className="button-primary"
+                  >
+                    {busyId === bestMatch.id ? "Processing..." : requiresManualFlow(bestMatch) ? "Continue Apply" : "Apply Now"}
+                  </button>
+                  <a href={bestMatch.link} target="_blank" rel="noreferrer" className="button-secondary">
+                    Open job
+                  </a>
+                </div>
               </div>
             </div>
-          ))}
+          </div>
+
+          {supportingMatches.length > 0 ? (
+            <div className="grid gap-3">
+              {supportingMatches.map((job) => (
+                <div key={job.id} className="panel-muted flex flex-col gap-3 rounded-xl p-4 md:flex-row md:items-center md:justify-between">
+                  <div>
+                    <p className="text-sm font-semibold">{job.title}</p>
+                    <p className="mt-1 text-sm muted-text">{job.company}</p>
+                    <p className="mt-2 text-sm muted-text">{[job.location, job.posted_label].filter(Boolean).join(" • ")}</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2 md:justify-end">
+                    <span className="tag-pill">{getMatchScore(job)}% match</span>
+                    <CategoryBadge category={job.category} />
+                    <StatusBadge status={job.status} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
         </div>
       )}
     </section>
@@ -231,7 +313,11 @@ export default function DashboardPage() {
   const [queueing, setQueueing] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [savingAutoScan, setSavingAutoScan] = useState(false);
+  const [clearingLogs, setClearingLogs] = useState(false);
+  const [clearingWorkerLogs, setClearingWorkerLogs] = useState(false);
+  const [activeJobId, setActiveJobId] = useState(null);
   const [activeTab, setActiveTab] = useState("all");
+  const [manualJob, setManualJob] = useState(null);
   const seenLogIds = useRef(new Set());
   const hydratedLogs = useRef(false);
   const { pushToast } = useToast();
@@ -271,7 +357,7 @@ export default function DashboardPage() {
     try {
       const [statusResponse, logsResponse, previewResponse, jobsResponse, profileResponse] = await Promise.all([
         fetchStatus(),
-        fetchLogs(),
+        fetchLogs({ limit: 5 }),
         fetchExportPreview(),
         fetchJobs(),
         fetchProfile()
@@ -360,6 +446,78 @@ export default function DashboardPage() {
     }
   };
 
+  const handleClearLogs = async () => {
+    setClearingLogs(true);
+    try {
+      const response = await clearLogs();
+      setLogs([]);
+      seenLogIds.current = new Set();
+      hydratedLogs.current = false;
+      pushToast(response.message || "Logs cleared.", "INFO");
+    } catch (error) {
+      pushToast(error.response?.data?.detail || "Unable to clear logs.", "ERROR");
+    } finally {
+      setClearingLogs(false);
+    }
+  };
+
+  const handleClearWorkerLogs = async () => {
+    setClearingWorkerLogs(true);
+    try {
+      const response = await clearWorkerLogs();
+      setStatusData((current) => (
+        current
+          ? {
+              ...current,
+              tasks: []
+            }
+          : current
+      ));
+      pushToast(response.message || "Worker logs cleared.", "INFO");
+    } catch (error) {
+      pushToast(error.response?.data?.detail || "Unable to clear worker logs.", "ERROR");
+    } finally {
+      setClearingWorkerLogs(false);
+    }
+  };
+
+  const handleApply = async (job) => {
+    if (requiresManualFlow(job)) {
+      setManualJob(job);
+      return;
+    }
+
+    setActiveJobId(job.id);
+    try {
+      const response = await queueApply(job.id);
+      pushToast(response.message || "Application queued.", "INFO");
+      await loadDashboard({ silent: true });
+    } catch (error) {
+      pushToast(error.response?.data?.detail || "Unable to queue application.", "ERROR");
+    } finally {
+      setActiveJobId(null);
+    }
+  };
+
+  const handleManualContinue = async () => {
+    if (!manualJob) {
+      return;
+    }
+
+    setActiveJobId(manualJob.id);
+    try {
+      window.open(manualJob.link, "_blank", "noopener,noreferrer");
+      const response = await queueApply(manualJob.id);
+      pushToast(response.message || "Manual application required.", "INFO");
+      setManualJob(null);
+      await loadDashboard({ silent: true });
+    } catch (error) {
+      pushToast(error.response?.data?.detail || "Unable to mark job for manual apply.", "ERROR");
+    } finally {
+      setActiveJobId(null);
+    }
+  };
+
   if (loading && !statusData) {
     return <PageSkeleton cards={6} rows={3} />;
   }
@@ -372,8 +530,8 @@ export default function DashboardPage() {
             <p className="section-kicker">Overview</p>
             <h1 className="page-title mt-2">Automation overview</h1>
             <p className="body-copy mt-2 max-w-3xl">
-              Scrape jobs with Easy Apply categorization, monitor manual-apply fallbacks, scan LinkedIn emails
-              for status changes, and resume interrupted applications from one place.
+              Scrape jobs, verify LinkedIn Easy Apply eligibility during automation, monitor manual-apply fallbacks,
+              scan LinkedIn emails for status changes, and resume interrupted applications from one place.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -420,7 +578,7 @@ export default function DashboardPage() {
         </div>
       </section>
 
-      <RecommendationPreview jobs={jobs} profile={profile} />
+      <RecommendationPreview jobs={jobs} profile={profile} onApply={handleApply} busyId={activeJobId} />
 
       <JobPreview jobs={jobs} activeTab={activeTab} />
 
@@ -432,11 +590,18 @@ export default function DashboardPage() {
 
       <div className="grid gap-6 xl:grid-cols-[0.95fr_1.05fr]">
         <div className="space-y-6">
-          <TaskList tasks={statusData?.tasks || []} />
+          <TaskList tasks={statusData?.tasks || []} onClear={handleClearWorkerLogs} clearing={clearingWorkerLogs} />
           <ExportPanel preview={preview} />
         </div>
-        <LogPanel logs={logs} />
+        <LogPanel logs={logs} onClear={handleClearLogs} clearing={clearingLogs} />
       </div>
+
+      <ManualApplyModal
+        job={manualJob}
+        busy={manualJob ? activeJobId === manualJob.id : false}
+        onCancel={() => setManualJob(null)}
+        onContinue={handleManualContinue}
+      />
     </div>
   );
 }

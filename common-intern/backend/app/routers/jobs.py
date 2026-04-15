@@ -3,9 +3,10 @@ import threading
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query, status
-from sqlalchemy import desc
+from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
 
+from ..config import settings
 from ..deps import get_current_user, get_db
 from ..models import Application, ApplicationQuestion, AutomationLog, AutomationTask, Job, JobRecommendation, User
 from ..schemas import (
@@ -32,6 +33,7 @@ from ..services.log_service import record_log
 from ..services.public_scraper import filter_by_time, scrape_public_jobs
 from ..services.resume_analysis import analyze_resume, build_recommendations
 from ..services.task_service import create_task, update_task
+from ..services.uipath_service import trigger_uipath_async
 
 
 router = APIRouter(tags=["jobs"])
@@ -49,11 +51,38 @@ def _launch_worker(target, *args) -> None:
 def _sort_jobs_for_display(items: list[Job], sort_by: str | None):
     if sort_by == "recency":
         return sorted(items, key=lambda job: (job.posted_ts or 0, job.updated_at), reverse=True)
+
+    recommended_threshold = int(settings.job_score_threshold * 100)
     return sorted(
         items,
-        key=lambda job: (job.match_percentage or 0, job.posted_ts or 0, job.updated_at),
+        key=lambda job: (
+            1 if (job.match_percentage or 0) >= recommended_threshold else 0,
+            (job.match_percentage or 0) if (job.match_percentage or 0) >= recommended_threshold else 0,
+            job.posted_ts or 0,
+            job.updated_at,
+        ),
         reverse=True,
     )
+
+
+def _filter_by_platform(items: list[dict], platform: str | None) -> list[dict]:
+    normalized_platform = (platform or "all").strip().lower()
+    if normalized_platform in {"", "all"}:
+        return items
+
+    return [
+        item
+        for item in items
+        if (item.get("platform") or item.get("source") or "").strip().lower() == normalized_platform
+    ]
+
+
+def _is_easy_apply_candidate(job: Job) -> bool:
+    return (job.feasibility or job.apply_mode or "").lower() == "easy_apply"
+
+
+def _is_linkedin_job(job: Job) -> bool:
+    return "linkedin.com/jobs/view" in (job.link or "").lower()
 
 
 @router.post("/scrape", response_model=QueuedActionResponse)
@@ -73,10 +102,12 @@ def scrape_jobs(
 
 @router.get("/jobs", response_model=list[ExportedJob])
 def list_jobs(
+    platform: str | None = Query(default="all"),
     current_user: User = Depends(get_current_user),
 ):
     _ = current_user
-    return [ExportedJob(**job) for job in read_exported_jobs()]
+    items = _filter_by_platform(read_exported_jobs(), platform)
+    return [ExportedJob(**job) for job in items]
 
 
 @router.get("/jobs/dashboard", response_model=JobListResponse)
@@ -100,7 +131,7 @@ def list_dashboard_jobs(
     if category_filter:
         query = query.filter(Job.category == category_filter)
     if platform_filter:
-        query = query.filter(Job.platform == platform_filter)
+        query = query.filter(func.lower(Job.platform) == platform_filter.strip().lower())
     if bookmarked is not None:
         query = query.filter(Job.bookmarked == bookmarked)
     if search:
@@ -192,10 +223,12 @@ def list_recommendations(
 
 @router.get("/jobs/export", response_model=list[ExportedJob])
 def get_export_preview(
+    platform: str | None = Query(default="all"),
     current_user: User = Depends(get_current_user),
 ):
     _ = current_user
-    return [ExportedJob(**job) for job in read_exported_jobs()]
+    items = _filter_by_platform(read_exported_jobs(), platform)
+    return [ExportedJob(**job) for job in items]
 
 
 @router.get("/jobs/{job_id}", response_model=JobRead)
@@ -239,8 +272,7 @@ def queue_apply(
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
 
-    is_linkedin_job = "linkedin.com/jobs/view" in (job.link or "").lower()
-    if not is_linkedin_job and (job.category == "Manual Apply" or job.apply_mode != "easy_apply"):
+    if not _is_linkedin_job(job) and not _is_easy_apply_candidate(job):
         task = create_task(db, current_user.id, "manual_apply", f"Manual application required for {job.title}.")
         application = (
             db.query(Application)
@@ -263,6 +295,12 @@ def queue_apply(
         job.last_error = job.manual_reason or "This job requires manual application steps."
         db.add_all([job, application])
         db.commit()
+        trigger_uipath_async(
+            current_user.id,
+            {"title": job.title, "company": job.company, "link": job.link},
+            reason=job.last_error,
+            task_id=task.id,
+        )
 
         updated_task = update_task(db, task.id, "completed", "Manual application required. Open the job link to continue.")
         record_log(db, current_user.id, f"Manual apply required: {job.title}.", task_id=task.id)
@@ -287,12 +325,16 @@ def auto_apply_job(
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
 
-    is_linkedin_job = "linkedin.com/jobs/view" in (job.link or "").lower()
-    if not is_linkedin_job and job.apply_mode != "easy_apply":
+    if not _is_linkedin_job(job) and not _is_easy_apply_candidate(job):
         job.status = "Manual Required"
         job.last_error = job.manual_reason or "This job requires manual application steps."
         db.add(job)
         db.commit()
+        trigger_uipath_async(
+            current_user.id,
+            {"title": job.title, "company": job.company, "link": job.link},
+            reason=job.last_error,
+        )
         return {
             "status": "Manual Required",
             "redirect_url": job.link,
@@ -401,7 +443,7 @@ def get_status(
         db.query(AutomationTask)
         .filter(AutomationTask.user_id == current_user.id)
         .order_by(AutomationTask.updated_at.desc())
-        .limit(20)
+        .limit(5)
         .all()
     )
     pending_questions = (
@@ -479,6 +521,7 @@ def application_timeline(
 
 @router.get("/logs", response_model=list[LogRead])
 def recent_logs(
+    limit: int = Query(default=5, ge=1, le=50),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -486,7 +529,7 @@ def recent_logs(
         db.query(AutomationLog)
         .filter(AutomationLog.user_id == current_user.id)
         .order_by(AutomationLog.created_at.desc())
-        .limit(50)
+        .limit(limit)
         .all()
     )
     return [
@@ -500,6 +543,26 @@ def recent_logs(
         )
         for log in logs
     ]
+
+
+@router.post("/logs/clear")
+def clear_logs(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    db.query(AutomationLog).filter(AutomationLog.user_id == current_user.id).delete()
+    db.commit()
+    return {"message": "Logs cleared"}
+
+
+@router.post("/worker/logs/clear")
+def clear_worker_logs(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    db.query(AutomationTask).filter(AutomationTask.user_id == current_user.id).delete()
+    db.commit()
+    return {"message": "Worker logs cleared"}
 
 
 @router.get("/jobs/export/preview", response_model=ExportPreviewResponse)

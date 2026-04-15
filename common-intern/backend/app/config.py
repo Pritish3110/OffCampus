@@ -3,6 +3,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+def _env_bool(name: str, default: str = "0") -> bool:
+    return os.getenv(name, default).strip().lower() in {"1", "true", "yes", "on"}
+
+
 @dataclass
 class Settings:
     app_name: str = "Internship & Job Automation Platform"
@@ -16,6 +20,13 @@ class Settings:
     job_recency_days: int = int(os.getenv("JOB_RECENCY_DAYS", "7"))
     job_score_threshold: float = float(os.getenv("JOB_SCORE_THRESHOLD", "0.4"))
     max_recommendations: int = int(os.getenv("MAX_RECOMMENDATIONS", "40"))
+    enable_unstable_sources: bool = _env_bool("ENABLE_UNSTABLE_SOURCES", "0")
+    enable_indeed_source: bool = _env_bool("ENABLE_INDEED_SOURCE", "0")
+    enable_glassdoor_source: bool = _env_bool("ENABLE_GLASSDOOR_SOURCE", "0")
+    enable_wellfound_source: bool = _env_bool("ENABLE_WELLFOUND_SOURCE", "0")
+    uipath_api_url: str = os.getenv("UIPATH_API_URL", "").strip()
+    uipath_api_token: str = os.getenv("UIPATH_API_TOKEN", "").strip()
+    uipath_request_timeout_seconds: int = int(os.getenv("UIPATH_REQUEST_TIMEOUT_SECONDS", "8"))
 
     @property
     def project_root(self) -> Path:

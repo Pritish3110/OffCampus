@@ -51,6 +51,8 @@ MODE_PRIORITY = {"strict": 0, "no_location": 1, "broad": 2}
 REQUEST_DELAY_RANGE_SECONDS = (1.0, 3.0)
 BLOCKED_STATUS_CODES = {403, 429}
 _REQUEST_STATE = threading.local()
+_DISABLED_SOURCES: set[str] = set()
+_DISABLED_SOURCES_LOCK = threading.Lock()
 
 
 def _request_failure_buffer() -> list[dict]:
@@ -207,12 +209,12 @@ def detect_platform(link: str) -> str:
 def feasibility_for_link(link: str) -> str:
     value = (link or "").lower()
     if "linkedin.com/jobs/view" in value:
-        return "easy_apply"
+        return "manual"
     if any(token in value for token in ["wellfound", "greenhouse", "lever", "smartrecruiters"]):
-        return "simple_form"
+        return "manual"
     if any(token in value for token in ["workday", "taleo", "icims"]):
         return "manual"
-    return "simple_form"
+    return "manual"
 
 
 def humanize_posted_label(posted_at: datetime | None) -> str:
@@ -408,12 +410,8 @@ def _request_json(url: str, params: dict | None = None) -> dict | list:
 
 
 def _classify_linkedin_listing(link: str) -> tuple[str, str, str | None]:
-    feasibility = feasibility_for_link(link)
-    if feasibility == "easy_apply":
-        return "Easy Apply", "easy_apply", None
-    if feasibility == "simple_form":
-        return "Manual Apply", "simple_form", "LinkedIn listing may require an external application flow."
-    return "Manual Apply", "manual", "LinkedIn listing requires manual follow-up."
+    _ = feasibility_for_link(link)
+    return "Manual Apply", "manual", "LinkedIn listings are verified for Easy Apply only after DOM inspection."
 
 
 def _extract_linked_html_jobs(html_text: str) -> list[dict]:
@@ -927,15 +925,38 @@ def scrape_wellfound_jobs(query: str, location: str) -> list[dict]:
     return jobs
 
 
-SOURCE_HANDLERS: list[tuple[str, Callable[[str, str], list[dict]]]] = [
+STABLE_SOURCE_HANDLERS: list[tuple[str, Callable[[str, str], list[dict]]]] = [
     ("LinkedIn Guest", scrape_linkedin_jobs),
-    ("Wellfound Public", scrape_wellfound_jobs),
     ("WeWorkRemotely RSS", scrape_weworkremotely_jobs),
     ("RemoteOK HTML", scrape_remoteok_jobs),
     ("Arbeitnow API", scrape_arbeitnow_jobs),
-    ("Indeed Public", scrape_indeed_jobs),
-    ("Glassdoor Public", scrape_glassdoor_jobs),
 ]
+OPTIONAL_SOURCE_HANDLERS: list[tuple[str, Callable[[str, str], list[dict]]]] = []
+
+if settings.enable_unstable_sources or settings.enable_wellfound_source:
+    OPTIONAL_SOURCE_HANDLERS.append(("Wellfound Public", scrape_wellfound_jobs))
+if settings.enable_unstable_sources or settings.enable_indeed_source:
+    OPTIONAL_SOURCE_HANDLERS.append(("Indeed Public", scrape_indeed_jobs))
+if settings.enable_unstable_sources or settings.enable_glassdoor_source:
+    OPTIONAL_SOURCE_HANDLERS.append(("Glassdoor Public", scrape_glassdoor_jobs))
+
+
+def _active_source_handlers() -> list[tuple[str, Callable[[str, str], list[dict]]]]:
+    with _DISABLED_SOURCES_LOCK:
+        disabled_sources = set(_DISABLED_SOURCES)
+    return [
+        (source_name, handler)
+        for source_name, handler in [*STABLE_SOURCE_HANDLERS, *OPTIONAL_SOURCE_HANDLERS]
+        if source_name not in disabled_sources
+    ]
+
+
+def _disable_source(source_name: str, reason: str) -> None:
+    with _DISABLED_SOURCES_LOCK:
+        if source_name in _DISABLED_SOURCES:
+            return
+        _DISABLED_SOURCES.add(source_name)
+    logger.warning("Source '%s' disabled: %s", source_name, reason)
 
 
 def _deduplicate_jobs(job_items: list[dict]) -> list[dict]:
@@ -988,11 +1009,14 @@ def scrape_public_jobs(query: str, location: str, source: str = "all") -> dict:
     aggregated_errors = []
     collected_jobs = []
     source_modes = {}
+    available_handlers = _active_source_handlers()
     active_handlers = [
         (source_name, handler)
-        for source_name, handler in SOURCE_HANDLERS
+        for source_name, handler in available_handlers
         if source_filter == "all" or source_filter in source_name.lower()
-    ] or SOURCE_HANDLERS
+    ]
+    if source_filter == "all" and not active_handlers:
+        active_handlers = available_handlers
 
     def _scrape_source_with_fallback(source_name: str, handler: Callable[[str, str], list[dict]]) -> dict:
         search_modes = [
@@ -1040,12 +1064,38 @@ def scrape_public_jobs(query: str, location: str, source: str = "all") -> dict:
                     source_name,
                     mode_name,
                 )
+                if source_name == "Indeed Public":
+                    _disable_source(source_name, "Indeed disabled due to blocking or repeated request failures.")
+                    source_errors.append(
+                        {
+                            "source": source_name,
+                            "mode": mode_name,
+                            "error": "Indeed disabled due to blocking.",
+                        }
+                    )
+                    break
 
         return {
             "source": source_name,
             "mode": "broad",
             "jobs": [],
             "errors": source_errors,
+        }
+
+    if not active_handlers:
+        return {
+            "mode": "broad",
+            "query": query or "intern",
+            "location": location,
+            "jobs": [],
+            "source_errors": [
+                {
+                    "source": source_filter or "all",
+                    "mode": "broad",
+                    "error": "No enabled sources matched the requested source filter.",
+                }
+            ],
+            "source_modes": source_modes,
         }
 
     with ThreadPoolExecutor(max_workers=len(active_handlers)) as executor:

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { Filter, RefreshCw } from "lucide-react";
-import { fetchJobs, queueApply, queueScrape, toggleBookmark } from "../api/client";
+import { Download, Filter, RefreshCw } from "lucide-react";
+import { fetchExportPreview, fetchJobs, queueApply, queueScrape, toggleBookmark } from "../api/client";
 import JobCard from "../components/JobCard";
 import JobDetailsModal from "../components/JobDetailsModal";
 import LoadingSpinner from "../components/LoadingSpinner";
@@ -27,15 +27,65 @@ const categoryFilters = ["All Jobs", "Easy Apply Jobs", "Manual Apply Jobs"];
 const knownPlatforms = ["LinkedIn", "Wellfound", "WeWorkRemotely", "RemoteOK", "Arbeitnow", "Indeed", "Glassdoor", "Other"];
 const sortOptions = [
   { value: "recency", label: "Newest first" },
-  { value: "relevance", label: "Best match" }
+  { value: "relevance", label: "Recommended first" }
 ];
+
+function escapeSpreadsheetValue(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function buildExcelTable(jobItems) {
+  const rows = jobItems.map((job) => `
+    <tr>
+      <td>${escapeSpreadsheetValue(job.title)}</td>
+      <td>${escapeSpreadsheetValue(job.company)}</td>
+      <td>${escapeSpreadsheetValue(job.location)}</td>
+      <td>${escapeSpreadsheetValue(job.category)}</td>
+      <td>${escapeSpreadsheetValue(job.platform || job.source || "Unknown")}</td>
+      <td>${escapeSpreadsheetValue(job.posted_label)}</td>
+      <td>${escapeSpreadsheetValue(job.status)}</td>
+      <td>${escapeSpreadsheetValue(job.match_percentage ?? "")}</td>
+      <td>${escapeSpreadsheetValue(job.link)}</td>
+    </tr>
+  `).join("");
+
+  return `
+    <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">
+      <head>
+        <meta charset="UTF-8" />
+      </head>
+      <body>
+        <table>
+          <thead>
+            <tr>
+              <th>Title</th>
+              <th>Company</th>
+              <th>Location</th>
+              <th>Category</th>
+              <th>Platform</th>
+              <th>Posted</th>
+              <th>Status</th>
+              <th>Match Percentage</th>
+              <th>Link</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </body>
+    </html>
+  `;
+}
 
 export default function JobsPage() {
   const [jobs, setJobs] = useState([]);
   const [statusFilter, setStatusFilter] = useState("All");
   const [categoryFilter, setCategoryFilter] = useState("All Jobs");
   const [platformFilter, setPlatformFilter] = useState("all");
-  const [sortBy, setSortBy] = useState("recency");
+  const [sortBy, setSortBy] = useState("relevance");
   const [timeFilter, setTimeFilter] = useState("7d");
   const [recommendedOnly, setRecommendedOnly] = useState(false);
   const [minScore, setMinScore] = useState("all");
@@ -43,6 +93,7 @@ export default function JobsPage() {
   const [bookmarkedOnly, setBookmarkedOnly] = useState(false);
   const [loading, setLoading] = useState(true);
   const [queueingScan, setQueueingScan] = useState(false);
+  const [downloadingExcel, setDownloadingExcel] = useState(false);
   const [activeIds, setActiveIds] = useState([]);
   const [selectedJob, setSelectedJob] = useState(null);
   const [manualJob, setManualJob] = useState(null);
@@ -52,6 +103,7 @@ export default function JobsPage() {
     setLoading(true);
     try {
       const jobsResponse = await fetchJobs({
+        platform: platformFilter === "all" ? undefined : platformFilter,
         sort_by: sortBy,
         time_filter: timeFilter,
         recommended_only: recommendedOnly || undefined,
@@ -67,7 +119,7 @@ export default function JobsPage() {
     loadJobs();
     const timer = window.setInterval(loadJobs, 12000);
     return () => window.clearInterval(timer);
-  }, [sortBy, timeFilter, recommendedOnly, minScore]);
+  }, [platformFilter, sortBy, timeFilter, recommendedOnly, minScore]);
 
   const platformCounts = useMemo(() => {
     return jobs.reduce((counts, job) => {
@@ -165,6 +217,36 @@ export default function JobsPage() {
     }
   };
 
+  const handleDownloadExcel = async () => {
+    setDownloadingExcel(true);
+    try {
+      const preview = await fetchExportPreview();
+      const exportItems = Array.isArray(preview?.items) ? preview.items : [];
+
+      if (exportItems.length === 0) {
+        pushToast("No scraped jobs are available to export yet.", "ERROR");
+        return;
+      }
+
+      const workbookHtml = buildExcelTable(exportItems);
+      const blob = new Blob([`\ufeff${workbookHtml}`], {
+        type: "application/vnd.ms-excel;charset=utf-8;"
+      });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      const stamp = new Date().toISOString().slice(0, 10);
+      link.href = url;
+      link.download = `scraped_jobs_${stamp}.xls`;
+      link.click();
+      window.URL.revokeObjectURL(url);
+      pushToast("Excel export downloaded.", "INFO");
+    } catch (error) {
+      pushToast(error.response?.data?.detail || "Unable to download Excel export.", "ERROR");
+    } finally {
+      setDownloadingExcel(false);
+    }
+  };
+
   return (
     <div className="page-shell">
       <section className="surface-card p-5">
@@ -177,10 +259,16 @@ export default function JobsPage() {
             </p>
           </div>
 
-          <button type="button" onClick={loadJobs} className="button-secondary">
-            <RefreshCw size={16} />
-            Refresh
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={handleDownloadExcel} disabled={downloadingExcel} className="button-secondary">
+              <Download size={16} />
+              {downloadingExcel ? "Preparing Excel..." : "Download Excel"}
+            </button>
+            <button type="button" onClick={loadJobs} className="button-secondary">
+              <RefreshCw size={16} />
+              Refresh
+            </button>
+          </div>
         </div>
 
         <div className="mt-5 grid gap-3 xl:grid-cols-[1fr_1fr_auto]">

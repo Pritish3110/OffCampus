@@ -3,7 +3,7 @@ import time
 from pathlib import Path
 
 from selenium import webdriver
-from selenium.common.exceptions import TimeoutException
+from selenium.common.exceptions import TimeoutException, WebDriverException
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.common.by import By
@@ -12,15 +12,11 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 from webdriver_manager.chrome import ChromeDriverManager
 
-from backend.app.services.public_scraper import scrape_public_jobs
-
 
 LINKEDIN_LOGIN_URL = "https://www.linkedin.com/login"
 LINKEDIN_JOBS_URL = "https://www.linkedin.com/jobs/"
 JOB_LINKS_TEXT_FILE = Path(__file__).with_name("job_links.txt")
 JOB_LINKS_JSON_FILE = Path(__file__).with_name("job_links.json")
-EASY_APPLY_CATEGORY = "Easy Apply"
-MANUAL_APPLY_CATEGORY = "Manual Apply"
 
 PREFERENCES = {
     "position_title": "Software Engineer",
@@ -30,17 +26,38 @@ PREFERENCES = {
 
 def create_driver():
     """Create a visible Chrome browser with stable Selenium settings."""
+    print("[DRIVER] Initializing ChromeDriver...")
     options = Options()
     options.add_argument("--start-maximized")
     options.add_argument("--disable-blink-features=AutomationControlled")
     options.add_argument("--no-sandbox")
     options.add_argument("--disable-dev-shm-usage")
+    options.add_argument("--disable-gpu")
+    options.add_argument("--disable-notifications")
+    options.add_argument("--disable-extensions")
+    options.add_argument("--disable-background-networking")
+    options.add_argument("--disable-sync")
     options.add_experimental_option("detach", True)
 
-    return webdriver.Chrome(
-        service=Service(ChromeDriverManager().install()),
-        options=options,
-    )
+    try:
+        chromedriver_path = ChromeDriverManager().install()
+        print(f"[DRIVER] ChromeDriver found at: {chromedriver_path}")
+    except Exception as e:
+        print(f"[WARNING] ChromeDriver setup had issues: {e}")
+        chromedriver_path = None
+
+    try:
+        driver = webdriver.Chrome(
+            service=Service(chromedriver_path) if chromedriver_path else None,
+            options=options,
+        )
+        print("[DRIVER] ChromeDriver initialized successfully")
+        return driver
+    except WebDriverException as e:
+        print(f"[ERROR] Failed to initialize ChromeDriver: {e}")
+        print("[ERROR] Please ensure Chrome/Chromium is installed:")
+        print("[ERROR]   Ubuntu/Debian: sudo apt-get install chromium-browser")
+        raise
 
 
 def wait_for_element(driver, locators, timeout=20, clickable=False):
@@ -50,11 +67,14 @@ def wait_for_element(driver, locators, timeout=20, clickable=False):
 
     for locator in locators:
         try:
-            return WebDriverWait(driver, timeout).until(condition(locator))
+            element = WebDriverWait(driver, timeout).until(condition(locator))
+            print(f"[WAIT] Found element: {locator}")
+            return element
         except TimeoutException as error:
             last_error = error
 
     if last_error is not None:
+        print(f"[ERROR] Element not found after {timeout}s trying {len(locators)} selectors")
         raise last_error
 
     raise TimeoutException("No valid locators were provided.")
@@ -257,49 +277,8 @@ def normalize_job_link(href):
     return clean_href
 
 
-def normalize_text(value):
-    """Collapse repeated whitespace from scraped text."""
-    return " ".join((value or "").split())
-
-
-def extract_job_metadata(driver, job_link):
-    """Open a job page and extract title, company, and apply category."""
-    driver.get(job_link)
-    WebDriverWait(driver, 20).until(EC.presence_of_element_located((By.TAG_NAME, "body")))
-    time.sleep(2)
-
-    title = ""
-    company = ""
-    for selector in ["h1", ".job-details-jobs-unified-top-card__job-title", ".t-24"]:
-        elements = driver.find_elements(By.CSS_SELECTOR, selector)
-        if elements and elements[0].text.strip():
-            title = normalize_text(elements[0].text)
-            break
-
-    for selector in [
-        ".job-details-jobs-unified-top-card__company-name",
-        ".job-details-jobs-unified-top-card__primary-description a",
-        ".t-black--light",
-    ]:
-        elements = driver.find_elements(By.CSS_SELECTOR, selector)
-        if elements and elements[0].text.strip():
-            company = normalize_text(elements[0].text)
-            break
-
-    easy_apply = driver.find_elements(By.XPATH, "//button[contains(., 'Easy Apply')]")
-    category = EASY_APPLY_CATEGORY if easy_apply else MANUAL_APPLY_CATEGORY
-
-    return {
-        "title": title or "LinkedIn Opportunity",
-        "company": company or "Unknown Company",
-        "link": job_link,
-        "category": category,
-        "status": "Not Applied",
-    }
-
-
 def extract_links(driver):
-    """Collect all unique LinkedIn jobs and classify them."""
+    """Collect all unique LinkedIn job links from the current results page."""
     print(f"Extracting links from: {driver.current_url}")
 
     try:
@@ -324,23 +303,21 @@ def extract_links(driver):
         if job_link:
             job_links.add(job_link)
 
-    jobs = [extract_job_metadata(driver, link) for link in sorted(job_links)]
+    for link in sorted(job_links):
+        print(link)
 
-    for job in jobs:
-        print(f"{job['title']} | {job['company']} | {job['category']} | {job['link']}")
-
-    print(f"Collected {len(jobs)} jobs")
-    return jobs
+    print(f"Collected {len(job_links)} job links")
+    return job_links
 
 
 def save_links(job_links):
-    """Save collected jobs to text and JSON files."""
-    sorted_links = sorted(job_links, key=lambda job: (job["title"].lower(), job["company"].lower()))
+    """Save collected links to text and JSON files."""
+    sorted_links = sorted(job_links)
     with JOB_LINKS_TEXT_FILE.open("w", encoding="utf-8") as file:
-        for job in sorted_links:
-            file.write(f"{job['title']} | {job['company']} | {job['category']} | {job['link']}\n")
+        for link in sorted_links:
+            file.write(link + "\n")
 
-    print(f"Saved {len(sorted_links)} jobs to {JOB_LINKS_TEXT_FILE.name}")
+    print(f"Saved {len(sorted_links)} job links to {JOB_LINKS_TEXT_FILE.name}")
 
     with JOB_LINKS_JSON_FILE.open("w", encoding="utf-8") as file:
         json.dump(sorted_links, file, indent=2)
@@ -355,43 +332,52 @@ def run_search_flow(driver):
     return job_links
 
 
-def run_public_search_flow():
-    """Multi-source public scraping flow with the same saved file outputs."""
-    results = scrape_public_jobs(PREFERENCES["position_title"], PREFERENCES["location"])
-    jobs = results.get("jobs", [])
-    save_links(jobs)
-    print(
-        f"Public scrape completed in {results.get('mode', 'strict')} mode "
-        f"for query='{results.get('query', PREFERENCES['position_title'])}' "
-        f"location='{results.get('location', PREFERENCES['location'])}'."
-    )
-    return jobs
-
-
-def getURLs(public_only=False):
-    """Backward-compatible helper that can use either public or LinkedIn-auth scraping."""
-    if public_only:
-        return run_public_search_flow()
-
-    driver = create_driver()
+def getURLs():
+    """Backward-compatible helper that returns collected LinkedIn job links."""
+    print("[SCRAPE] Starting LinkedIn scraping workflow")
     try:
-        return run_search_flow(driver)
-    finally:
-        driver.quit()
+        driver = create_driver()
+        print("[SCRAPE] Driver created successfully")
+        result = run_search_flow(driver)
+        print(f"[SCRAPE] Workflow completed successfully. Extracted {len(result)} jobs")
+        return result
+    except WebDriverException as e:
+        print(f"[ERROR] WebDriver failed: {e}")
+        print("[ERROR] Make sure Chrome/Chromium is installed")
+        raise
+    except TimeoutException as e:
+        print(f"[ERROR] Timeout during job scraping: {e}")
+        raise
+    except Exception as e:
+        print(f"[ERROR] Unexpected error: {type(e).__name__}: {e}")
+        import traceback
+        traceback.print_exc()
+        raise
 
 
 def main():
+    print("=" * 80)
+    print("LinkedIn Job Scraper")
+    print("=" * 80)
+    print()
+    
     try:
-        job_links = run_public_search_flow()
-    except Exception as error:  # noqa: BLE001
-        print(f"Public scrape failed ({error}). Falling back to LinkedIn browser flow.")
-        driver = create_driver()
-        try:
-            job_links = run_search_flow(driver)
-        finally:
-            time.sleep(2)
-            driver.quit()
-    return job_links
+        job_links = getURLs()
+        print()
+        print(f"✓ Successfully scraped {len(job_links)} job links")
+        input("Press Enter to exit (browser will stay open)...")
+        return job_links
+    except Exception as e:
+        print()
+        print(f"✗ Scraping failed: {e}")
+        print()
+        print("Troubleshooting:")
+        print("1. Verify Chrome/Chromium is installed: chromium-browser --version")
+        print("2. Ensure system libraries are installed (see SCRAPING_SETUP.md)")
+        print("3. Check your LinkedIn credentials are correct")
+        print("4. Try running: python diagnose_scraping.py")
+        input("Press Enter to exit...")
+        raise
 
 
 if __name__ == "__main__":

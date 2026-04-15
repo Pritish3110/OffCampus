@@ -68,19 +68,27 @@ The public scraping engine in `backend/app/services/public_scraper.py` now pulls
 - We Work Remotely RSS
 - RemoteOK public HTML
 - Arbeitnow JSON API
-- Indeed public listings where accessible
-- Glassdoor public listings where accessible
+- Indeed public listings where explicitly enabled
+- Glassdoor public listings where explicitly enabled
+- Wellfound public listings where explicitly enabled
 
 Key scraping behavior:
 
 - Uses browser-like `User-Agent` and `Accept-Language` headers
-- Applies a 10 second timeout and up to 3 retries per request
-- Adds small randomized pauses between requests to reduce bursts
+- Uses a shared `requests.Session()` with rotating browser user agents
+- Applies an 18 second timeout and up to 3 retries per request
+- Adds randomized pauses between requests to reduce bursts
 - Keeps scraping even if one source fails
 - Normalizes links by removing query params and fragments before deduplication
 - Deduplicates across all sources
 - Keeps only jobs inside the recency window configured by `JOB_RECENCY_DAYS` and defaults to 7 days
 - Sorts newest jobs first before later recommendation ordering is applied
+- Stable sources are enabled by default:
+  - LinkedIn Guest
+  - We Work Remotely
+  - RemoteOK
+  - Arbeitnow
+- Unstable sources like Indeed, Glassdoor, and Wellfound are optional and can be disabled or skipped without breaking the scrape
 
 ### Search Modes And Time Filters
 
@@ -116,6 +124,14 @@ Scoring behavior:
 - Scraping does not get narrowed by resume analysis
 - All discovered jobs are stored first
 - Resume analysis only affects ranking and recommendation
+- Matching now uses a looser hit model over title + company + description text instead of an overly strict normalization path
+- `skill_hits`, `role_hits`, and resume keyword hits all contribute to the final score
+- The current safe patch weights hits as:
+  - skills: `3`
+  - roles: `4`
+  - resume keywords: `2`
+- Zero-hit jobs now fall back to a `25%` baseline instead of clustering at `20%`
+- Non-zero jobs scale with `min(raw_score * 10, 95)` so the UI shows healthier variation instead of flat low scores
 - Each job receives:
   - `relevance_score` in the `0.0-1.0` range
   - `match_percentage` in the `0-100` range
@@ -134,11 +150,11 @@ Each stored job can include:
 
 Classification flow:
 
-- Link heuristics provide an initial feasibility guess
-- LinkedIn `/jobs/view/...` links are treated as Easy Apply candidates
-- Greenhouse, Lever, and SmartRecruiters are treated as simple forms
-- Workday, Taleo, and iCIMS are treated as manual
-- Selenium verification can override the initial guess when an actual `Easy Apply` button is detected on the page
+- Public scraping now defaults to safer manual classification
+- LinkedIn jobs are no longer assumed to be Easy Apply from source or URL alone
+- LinkedIn jobs are only marked as `easy_apply` after Selenium opens the page and verifies an actual `Easy Apply` button in the DOM
+- Non-LinkedIn jobs default to manual follow-up unless later verified in automation
+- Authenticated LinkedIn supplement scraping still classifies jobs using live DOM inspection
 
 ### Auto Apply And Safe Fallback
 
@@ -147,6 +163,7 @@ Auto-apply is handled by the existing queue-based backend flow and extended thro
 Safety rules:
 
 - The backend never marks a job as `Applied` unless submit completes
+- LinkedIn jobs can still enter the automation path even when the stored classification is manual, because Selenium performs the final Easy Apply verification on the live page
 - Automation stops and falls back to `Manual Required` if:
   - LinkedIn redirects to login
   - CAPTCHA, checkpoint, or challenge pages appear
@@ -179,6 +196,7 @@ The frontend keeps the existing layout and adds clearer UX:
 - Tracking page table with filters and charts
 - Skeleton loaders, empty states, and toast notifications
 - Cleaner auth pages that match the dashboard theme
+- Both automation logs and worker activity now show only the latest 5 items, newest first, with scrollable panels and clear buttons
 
 ## API Overview
 
@@ -216,7 +234,16 @@ The frontend keeps the existing layout and adds clearer UX:
 - `GET /status`
 - `GET /analytics/timeline`
 - `GET /logs`
+- `POST /logs/clear`
+- `POST /worker/logs/clear`
 - `GET /health`
+
+Monitoring behavior:
+
+- `GET /logs` returns the most recent automation logs and defaults to `5`
+- `GET /status` returns the most recent worker tasks and now caps task history at `5`
+- `POST /logs/clear` clears automation log entries for the signed-in user
+- `POST /worker/logs/clear` clears background task entries for the signed-in user
 
 ## Data And File Outputs
 

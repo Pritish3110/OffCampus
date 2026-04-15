@@ -148,6 +148,7 @@ def analyze_resume(resume_path: str | None, fallback_query: str) -> dict:
     top_skills = [skill for skill in SKILL_KEYWORDS if skill in text_blob][:8]
     top_roles = [role for role in ROLE_KEYWORDS if role in resume_text.lower()][:5]
     keyword_frequency = _top_keyword_counts(tokens)
+    keywords = [item["term"] for item in keyword_frequency[:12]]
 
     suggested_parts = []
     suggested_parts.extend(top_roles[:2])
@@ -162,6 +163,7 @@ def analyze_resume(resume_path: str | None, fallback_query: str) -> dict:
         "resume_text": resume_text,
         "top_skills": top_skills,
         "top_roles": top_roles,
+        "keywords": keywords,
         "keyword_frequency": keyword_frequency,
         "suggested_search_query": suggested_search_query[:255],
         "analyzed_at": datetime.utcnow(),
@@ -171,19 +173,29 @@ def analyze_resume(resume_path: str | None, fallback_query: str) -> dict:
 def score_job(job_item: dict, resume_analysis: dict) -> tuple[float, dict]:
     title_text = (job_item.get("title") or "").lower()
     company_text = (job_item.get("company") or "").lower()
-    combined_text = " ".join([title_text, company_text])
+    description_text = (job_item.get("description") or "").lower()
+    combined_text = " ".join([title_text, company_text, description_text]).strip()
 
     top_skills = resume_analysis.get("top_skills", [])
     top_roles = resume_analysis.get("top_roles", [])
+    top_keywords = resume_analysis.get("keywords", [])
 
-    skill_hits = [skill for skill in top_skills if skill in combined_text]
-    role_hits = [role for role in top_roles if role in title_text]
-    raw_score = (len(skill_hits) * 2) + (len(role_hits) * 3)
-    match_percentage = min(int(raw_score * 10), 100)
+    skill_hits = [skill for skill in top_skills if skill.lower() in combined_text]
+    role_hits = [role for role in top_roles if role.lower() in combined_text]
+    keyword_hits = [keyword for keyword in top_keywords if keyword.lower() in combined_text]
+
+    raw_score = (len(skill_hits) * 3) + (len(role_hits) * 4) + (len(keyword_hits) * 2)
+    if combined_text and raw_score == 0:
+        match_percentage = 25
+    elif combined_text:
+        match_percentage = min(int(raw_score * 10), 95)
+    else:
+        match_percentage = 0
     score = round(match_percentage / 100, 4)
     reasons = {
         "skill_hits": skill_hits,
         "role_hits": role_hits,
+        "keyword_hits": keyword_hits,
         "raw_score": raw_score,
         "match_percentage": match_percentage,
     }

@@ -30,6 +30,7 @@ from .log_service import record_log
 from .public_scraper import scrape_public_jobs
 from .resume_analysis import analyze_resume, build_recommendations
 from .task_service import update_task
+from .uipath_service import trigger_uipath_async
 
 
 LINKEDIN_LOGIN_URL = "https://www.linkedin.com/login"
@@ -168,8 +169,15 @@ def scroll_job_results(driver: webdriver.Chrome, steps: int = 6) -> None:
 
 
 def detect_job_category(driver: webdriver.Chrome) -> str:
-    easy_apply_buttons = driver.find_elements(By.XPATH, "//button[contains(., 'Easy Apply')]")
-    return EASY_APPLY_CATEGORY if easy_apply_buttons else MANUAL_APPLY_CATEGORY
+    return EASY_APPLY_CATEGORY if detect_easy_apply(driver) else MANUAL_APPLY_CATEGORY
+
+
+def detect_easy_apply(driver: webdriver.Chrome) -> bool:
+    try:
+        buttons = driver.find_elements(By.XPATH, "//button[contains(., 'Easy Apply')]")
+        return len(buttons) > 0
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _find_text_within(element, selectors: list[str]) -> str:
@@ -357,6 +365,23 @@ def _serialize_job(job: Job) -> dict:
         "feasibility": job.feasibility,
         "manual_reason": job.manual_reason,
     }
+
+
+def _job_payload(job: Job) -> dict:
+    return {
+        "title": job.title,
+        "company": job.company,
+        "link": job.link,
+    }
+
+
+def _trigger_uipath_for_job(user_id: int, job: Job, reason: str, task_id: int | None = None) -> None:
+    trigger_uipath_async(
+        user_id,
+        _job_payload(job),
+        reason=reason,
+        task_id=task_id,
+    )
 
 
 def replace_stale_jobs(db, user_id: int, active_links: set[str]) -> None:
@@ -665,11 +690,8 @@ def detect_apply_feasibility(driver: webdriver.Chrome) -> tuple[str, str | None]
     if "captcha" in page_text or "checkpoint" in current_url or "challenge" in current_url:
         return "manual", "LinkedIn presented a login checkpoint or captcha."
 
-    try:
-        find_easy_apply_button(driver)
+    if detect_easy_apply(driver):
         return "easy_apply", None
-    except TimeoutException:
-        pass
 
     try:
         find_standard_apply_button(driver)
@@ -921,6 +943,7 @@ def run_apply_task(user_id: int, job_id: int, task_id: int) -> None:
             application.notes = job.manual_reason
             db.add_all([job, application])
             db.commit()
+            _trigger_uipath_for_job(user_id, job, job.manual_reason, task_id=task_id)
             update_task(db, task_id, "completed", job.manual_reason)
             record_log(db, user_id, f"Manual required: {job.title}", level="INFO", task_id=task_id)
             return
@@ -945,6 +968,7 @@ def run_apply_task(user_id: int, job_id: int, task_id: int) -> None:
             application.notes = job.last_error
             db.add_all([job, application])
             db.commit()
+            _trigger_uipath_for_job(user_id, job, job.last_error, task_id=task_id)
             update_task(db, task_id, "completed", job.last_error)
             record_log(db, user_id, f"Manual apply required: {job.title}", level="INFO", task_id=task_id)
             return
@@ -967,6 +991,7 @@ def run_apply_task(user_id: int, job_id: int, task_id: int) -> None:
                 application.notes = job.last_error
                 db.add_all([application, job])
                 db.commit()
+                _trigger_uipath_for_job(user_id, job, job.last_error, task_id=task_id)
                 update_task(db, task_id, "completed", job.last_error)
                 record_log(db, user_id, f"Manual required after feasibility check: {job.title}", level="INFO", task_id=task_id)
                 return
@@ -989,6 +1014,7 @@ def run_apply_task(user_id: int, job_id: int, task_id: int) -> None:
             application.notes = job.last_error
             db.add_all([application, job])
             db.commit()
+            _trigger_uipath_for_job(user_id, job, job.last_error, task_id=task_id)
             update_task(db, task_id, "completed", job.last_error)
             record_log(db, user_id, f"Manual required: {job.title}", level="INFO", task_id=task_id)
             return
@@ -1018,6 +1044,7 @@ def run_apply_task(user_id: int, job_id: int, task_id: int) -> None:
             job.status = "Failed"
             job.last_error = str(error)
             db.add(job)
+            _trigger_uipath_for_job(user_id, job, str(error), task_id=task_id)
         if application:
             application.status = "Failed"
             application.notes = str(error)
@@ -1059,6 +1086,7 @@ def run_resume_apply_task(user_id: int, application_id: int, task_id: int) -> No
             application.notes = job.manual_reason
             db.add_all([job, application])
             db.commit()
+            _trigger_uipath_for_job(user_id, job, job.manual_reason, task_id=task_id)
             update_task(db, task_id, "completed", job.manual_reason)
             record_log(db, user_id, f"Resume apply switched to manual: {job.title}", level="INFO", task_id=task_id)
             return
@@ -1097,6 +1125,7 @@ def run_resume_apply_task(user_id: int, application_id: int, task_id: int) -> No
                 application.notes = job.manual_reason
                 db.add_all([job, application])
                 db.commit()
+                _trigger_uipath_for_job(user_id, job, job.manual_reason, task_id=task_id)
                 update_task(db, task_id, "completed", job.manual_reason)
                 record_log(db, user_id, f"Resume apply switched to manual: {job.title}", level="INFO", task_id=task_id)
                 return
@@ -1114,6 +1143,7 @@ def run_resume_apply_task(user_id: int, application_id: int, task_id: int) -> No
             application.notes = job.manual_reason
             db.add_all([job, application])
             db.commit()
+            _trigger_uipath_for_job(user_id, job, job.manual_reason, task_id=task_id)
             update_task(db, task_id, "completed", job.manual_reason)
             record_log(db, user_id, f"Resume apply switched to manual: {job.title}", level="INFO", task_id=task_id)
             return
@@ -1132,6 +1162,8 @@ def run_resume_apply_task(user_id: int, application_id: int, task_id: int) -> No
         update_task(db, task_id, "completed", f"Applied to {job.title} after answering questions.")
         record_log(db, user_id, f"Resume apply success: {job.title}", level="INFO", task_id=task_id)
     except Exception as error:  # noqa: BLE001
+        if "job" in locals() and job is not None:
+            _trigger_uipath_for_job(user_id, job, str(error), task_id=task_id)
         update_task(db, task_id, "failed", str(error))
         record_log(db, user_id, f"Resume apply failure: {error}", level="ERROR", task_id=task_id)
     finally:
