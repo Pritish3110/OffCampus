@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+venv/
+.env
+backend/.env
+backend/storage/
+frontend/node_modules/
+frontend/dist/
+job_links.txt
+job_links.json
+links.json
